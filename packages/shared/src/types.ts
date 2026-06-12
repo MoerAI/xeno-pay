@@ -16,8 +16,7 @@ export type ErrorCode =
   | 'policy_hash_mismatch'
   | 'merchant_not_allowed'
   | 'invalid_capability_token'
-  | 'issuer_declined'
-  | 'not_found';
+  | 'issuer_declined';
 
 export type ErrorBody = { error: { code: ErrorCode; message: string } };
 

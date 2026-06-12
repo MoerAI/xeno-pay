@@ -42,7 +42,8 @@ interface ExecutionRow {
   created_at: number
 }
 
-type ReuseState = { status: 'idle' | 'submitting'; error: ErrorBody['error'] | null }
+type ReuseError = { code: string; message: string }
+type ReuseState = { status: 'idle' | 'submitting'; error: ReuseError | null }
 
 function formatCurrency(amountCents?: number) {
   if (amountCents === undefined) return '—'
@@ -215,9 +216,9 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
       })
       const body = (await response.json()) as Partial<ErrorBody>
 
-      setReuseState({ status: 'idle', error: body.error ?? { code: 'not_found', message: response.ok ? 'Payment unexpectedly approved' : 'Reuse attempt failed' } })
+      setReuseState({ status: 'idle', error: body.error ?? { code: 'mandate_not_found', message: response.ok ? 'Payment unexpectedly approved' : 'Reuse attempt failed' } })
     } catch {
-      setReuseState({ status: 'idle', error: { code: 'not_found', message: 'Server unavailable. Check that the server is running.' } })
+      setReuseState({ status: 'idle', error: { code: 'mandate_not_found', message: 'Server unavailable. Check that the server is running.' } })
     }
   }
 
