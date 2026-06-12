@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import type { ErrorBody } from '@agentpay/shared';
 import { db } from './db.ts';
 import { env } from './env.ts';
+import { getIssuer } from './issuer/index.ts';
 import { logger } from './logger.ts';
 
 const app = new Hono();
@@ -29,7 +30,8 @@ app.notFound((c) => {
   return c.json(body, 404);
 });
 
-void db;
+const issuer = getIssuer(env.ISSUER_PROVIDER, db, env.STRIPE_SECRET_KEY);
+void issuer;
 
 logger.info('Server starting', { port: env.PORT, issuer: env.ISSUER_PROVIDER });
 

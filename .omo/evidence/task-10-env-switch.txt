@@ -1,0 +1,55 @@
+COMMAND: SERVER_PORT=4342 ISSUER_PROVIDER=mock bun run dev
+HEALTH CHECK: curl -sS http://localhost:4342/health
+{"ok":true,"chainId":5003,"contract":null,"issuer":"mock"}
+
+STDOUT/STDERR:
+$ bun run --watch src/index.ts
+Missing required env var: EXECUTOR_PRIVATE_KEY
+Missing required env var: CAPABILITY_TOKEN_SECRET
+{"level":"info","msg":"Server starting","port":4342,"issuer":"mock","ts":1781227004149}
+Started development server: http://localhost:4342
+error: script "dev" was terminated by signal SIGTERM (Polite quit request)
+
+
+COMMAND: ISSUER_PROVIDER=stripe STRIPE_SECRET_KEY= bun run dev
+EXIT_STATUS=143
+STDERR:
+$ bun run --watch src/index.ts
+Missing required env var: EXECUTOR_PRIVATE_KEY
+Missing required env var: CAPABILITY_TOKEN_SECRET
+42 | }
+43 | 
+44 | export class StripeIssuer implements IssuerAdapter {
+45 |   constructor(private readonly secretKey: string | null | undefined) {
+46 |     if (!secretKey) {
+47 |       throw new StripeIssuerUnavailable();
+                 ^
+StripeIssuerUnavailable: StripeIssuerUnavailable: STRIPE_SECRET_KEY required. Set ISSUER_PROVIDER=mock for demo.
+      at new StripeIssuer (/Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/issuer/stripe.ts:47:13)
+      at getIssuer (/Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/issuer/index.ts:15:12)
+      at /Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/index.ts:33:16
+      at loadAndEvaluateModule (2:1)
+error: script "dev" was terminated by signal SIGTERM (Polite quit request)
+
+
+COMMAND: ISSUER_PROVIDER=stripe STRIPE_SECRET_KEY= bun run start
+EXIT_STATUS=1
+STDERR:
+$ bun run src/index.ts
+Missing required env var: EXECUTOR_PRIVATE_KEY
+Missing required env var: CAPABILITY_TOKEN_SECRET
+42 | }
+43 | 
+44 | export class StripeIssuer implements IssuerAdapter {
+45 |   constructor(private readonly secretKey: string | null | undefined) {
+46 |     if (!secretKey) {
+47 |       throw new StripeIssuerUnavailable();
+                 ^
+StripeIssuerUnavailable: StripeIssuerUnavailable: STRIPE_SECRET_KEY required. Set ISSUER_PROVIDER=mock for demo.
+      at new StripeIssuer (/Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/issuer/stripe.ts:47:13)
+      at getIssuer (/Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/issuer/index.ts:15:12)
+      at /Users/sungsoopark/Documents/GitHub/xeno-pay/apps/server/src/index.ts:33:16
+      at loadAndEvaluateModule (2:1)
+
+Bun v1.3.6 (macOS arm64)
+error: script "start" exited with code 1
