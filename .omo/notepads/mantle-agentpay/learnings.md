@@ -20,3 +20,8 @@
 ## [2026-06-12] Task 11 Dashboard Skeleton
 - Dashboard fixtures should stay demo-only and use `NEXT_PUBLIC_USE_FIXTURES=1` for judged screenshots; the real `/mandates` fetch path currently returns an empty list on errors until T14 wires server data.
 - Browser QA on port 3001 may be needed if another task already occupies port 3000; the required evidence remains `.omo/evidence/task-11-dashboard-states.png`.
+
+## [2026-06-12] Task 9 Mandate Creation UI
+- `/mandates/new` keeps `capabilityToken` hidden through form/review/signing and renders it only on the success panel after `/mandates/:id/confirm` returns; do not persist it in browser storage.
+- When `NEXT_PUBLIC_CONTRACT_ADDRESS` is empty, web demo mode skips wagmi `writeContract`, uses the all-zero tx hash, still calls create/confirm APIs, and shows “Demo mode - no on-chain tx” instead of a MantleScan link.
+- Playwright evidence used the web app on port 3001 because port 3000 was occupied; API-down screenshot aborts `http://localhost:4242/mandates` to force the server-unavailable state.
