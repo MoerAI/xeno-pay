@@ -1,0 +1,39 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import type { ErrorBody } from '@agentpay/shared';
+import { db } from './db.ts';
+import { env } from './env.ts';
+import { logger } from './logger.ts';
+
+const app = new Hono();
+
+app.use('*', cors({ origin: ['http://localhost:3000', 'http://localhost:3001'] }));
+
+app.get('/health', (c) => {
+  return c.json({
+    ok: true,
+    chainId: 5003,
+    contract: env.CONTRACT_ADDRESS ?? null,
+    issuer: env.ISSUER_PROVIDER,
+  });
+});
+
+app.onError((err, c) => {
+  logger.error('Unhandled error', { message: err.message });
+  const body: ErrorBody = { error: { code: 'not_found', message: err.message } };
+  return c.json(body, 500);
+});
+
+app.notFound((c) => {
+  const body: ErrorBody = { error: { code: 'not_found', message: 'Route not found' } };
+  return c.json(body, 404);
+});
+
+void db;
+
+logger.info('Server starting', { port: env.PORT, issuer: env.ISSUER_PROVIDER });
+
+export default {
+  port: env.PORT,
+  fetch: app.fetch,
+};
