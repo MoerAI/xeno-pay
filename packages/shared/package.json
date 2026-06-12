@@ -1,0 +1,10 @@
+{
+  "name": "@agentpay/shared",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "dependencies": { "viem": "^2.0.0" },
+  "devDependencies": { "typescript": "^5.0.0" }
+}

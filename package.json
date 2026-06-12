@@ -1,0 +1,13 @@
+{
+  "name": "xeno-pay",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "typecheck": "bun run --filter '*' typecheck",
+    "demo": "echo 'demo script not yet implemented'"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0"
+  }
+}

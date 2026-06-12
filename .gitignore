@@ -1,0 +1,8 @@
+node_modules
+.env
+out/
+cache/
+broadcast/
+.next
+*.db
+.omo/evidence
