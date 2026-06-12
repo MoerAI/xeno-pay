@@ -5,6 +5,7 @@ import { db } from './db.ts';
 import { env } from './env.ts';
 import { getIssuer } from './issuer/index.ts';
 import { logger } from './logger.ts';
+import { agentPayRouter, reconcilePendingExecutions } from './routes/agent-pay.ts';
 import { mandatesRouter } from './routes/mandates.ts';
 
 export const app = new Hono();
@@ -21,6 +22,7 @@ app.get('/health', (c) => {
 });
 
 app.route('/mandates', mandatesRouter);
+app.route('/agent', agentPayRouter);
 
 app.onError((err, c) => {
   logger.error('Unhandled error', { message: err.message });
@@ -35,6 +37,7 @@ app.notFound((c) => {
 
 const issuer = getIssuer(env.ISSUER_PROVIDER, db, env.STRIPE_SECRET_KEY);
 void issuer;
+reconcilePendingExecutions(db);
 
 logger.info('Server starting', { port: env.PORT, issuer: env.ISSUER_PROVIDER });
 
