@@ -16,3 +16,7 @@
 - Created Bun workspace scaffold with @agentpay/shared as canonical source for policyHash and DTOs.
 - Policy hash canonicalization lowercases userAddress and merchant allowlist entries, sorts merchant allowlist, serializes ordered tuple array, then viem keccak256(toBytes(json)).
 - Added root @types/bun only for Bun test/typecheck declarations; shared runtime deps remain viem and dev TS only.
+
+## [2026-06-12] Task 11 Dashboard Skeleton
+- Dashboard fixtures should stay demo-only and use `NEXT_PUBLIC_USE_FIXTURES=1` for judged screenshots; the real `/mandates` fetch path currently returns an empty list on errors until T14 wires server data.
+- Browser QA on port 3001 may be needed if another task already occupies port 3000; the required evidence remains `.omo/evidence/task-11-dashboard-states.png`.
