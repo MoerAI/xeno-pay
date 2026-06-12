@@ -103,55 +103,61 @@ export function createAgentPayRouter(database: Database, issuer: IssuerAdapter =
       throw error;
     }
 
-    const mandate = getMandate(database, body.mandateId);
-    if (!mandate) {
-      rejectExecution(database, executionId, 'mandate_not_found');
-      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    try {
+      const mandate = getMandate(database, body.mandateId);
+      if (!mandate) {
+        rejectExecution(database, executionId, 'mandate_not_found');
+        return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+      }
+
+      const decision = evaluate(mandate, null, body);
+      if (!decision.allow) {
+        rejectExecution(database, executionId, decision.code);
+        return c.json(errorBody(decision.code, messageForError(decision.code)), statusForError(decision.code));
+      }
+
+      const paymentMethod = getPaymentMethod(database, mandate.user_address);
+      if (!paymentMethod) {
+        rejectExecution(database, executionId, 'issuer_declined');
+        return c.json(errorBody('issuer_declined', 'Issuer declined payment'), 402);
+      }
+
+      const onchainMandateId = mandate.onchain_mandate_id ?? body.mandateId;
+      const card = await issuer.createOneTimeCard({ cardholderId: paymentMethod.provider_ref, currency: body.currency, maxAmountCents: mandate.max_amount_cents });
+      updateExecutionCard(database, executionId, card.id);
+
+      const authorization = await issuer.authorize({ cardId: card.id, amountCents: body.amountCents, currency: body.currency, merchant: body.merchant });
+      updateExecutionAuthorization(database, executionId, authorization.id);
+
+      if (!authorization.approved) {
+        const failureHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
+        const mantleTxHash = await markFailedOnchain(onchainMandateId, failureHash);
+        database.query("UPDATE mandates SET status = 'failed', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
+        database.query("UPDATE payment_executions SET status = 'failed', error_code = 'issuer_declined', receipt_hash = ?, onchain_tx_hash = ? WHERE id = ?").run(failureHash, mantleTxHash, executionId);
+        return c.json(errorBody('issuer_declined', 'Issuer declined payment'), 402);
+      }
+
+      await issuer.capture({ authorizationId: authorization.id });
+
+      const receiptHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
+      const mantleTxHash = await markSpentOnchain(onchainMandateId, receiptHash, body.amountCents);
+
+      database.query("UPDATE mandates SET status = 'spent', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
+      database
+        .query("UPDATE payment_executions SET status = 'approved', provider_auth_id = ?, provider_card_id = ?, receipt_hash = ?, onchain_tx_hash = ? WHERE id = ?")
+        .run(authorization.id, card.id, receiptHash, mantleTxHash, executionId);
+
+      const response: AgentPayResponse = {
+        status: 'approved',
+        receiptHash,
+        mantleTxHash,
+        maskedPayment: maskCard(card.last4),
+      };
+      return c.json(response, 200);
+    } catch (error) {
+      database.query("UPDATE payment_executions SET status = 'needs_review' WHERE id = ? AND status = 'pending'").run(executionId);
+      throw error;
     }
-
-    const decision = evaluate(mandate, null, body);
-    if (!decision.allow) {
-      rejectExecution(database, executionId, decision.code);
-      return c.json(errorBody(decision.code, messageForError(decision.code)), statusForError(decision.code));
-    }
-
-    const paymentMethod = getPaymentMethod(database, mandate.user_address);
-    if (!paymentMethod) {
-      rejectExecution(database, executionId, 'issuer_declined');
-      return c.json(errorBody('issuer_declined', 'Issuer declined payment'), 402);
-    }
-
-    const card = await issuer.createOneTimeCard({ cardholderId: paymentMethod.provider_ref, currency: body.currency, maxAmountCents: mandate.max_amount_cents });
-    updateExecutionCard(database, executionId, card.id);
-
-    const authorization = await issuer.authorize({ cardId: card.id, amountCents: body.amountCents, currency: body.currency, merchant: body.merchant });
-    updateExecutionAuthorization(database, executionId, authorization.id);
-
-    if (!authorization.approved) {
-      const failureHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
-      const mantleTxHash = await markFailedOnchain(body.mandateId, failureHash);
-      database.query("UPDATE mandates SET status = 'failed', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
-      database.query("UPDATE payment_executions SET status = 'failed', error_code = 'issuer_declined', receipt_hash = ?, onchain_tx_hash = ? WHERE id = ?").run(failureHash, mantleTxHash, executionId);
-      return c.json(errorBody('issuer_declined', 'Issuer declined payment'), 402);
-    }
-
-    await issuer.capture({ authorizationId: authorization.id });
-
-    const receiptHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
-    const mantleTxHash = await markSpentOnchain(body.mandateId, receiptHash, body.amountCents);
-
-    database.query("UPDATE mandates SET status = 'spent', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
-    database
-      .query("UPDATE payment_executions SET status = 'approved', provider_auth_id = ?, provider_card_id = ?, receipt_hash = ?, onchain_tx_hash = ? WHERE id = ?")
-      .run(authorization.id, card.id, receiptHash, mantleTxHash, executionId);
-
-    const response: AgentPayResponse = {
-      status: 'approved',
-      receiptHash,
-      mantleTxHash,
-      maskedPayment: maskCard(card.last4),
-    };
-    return c.json(response, 200);
   });
 
   return router;

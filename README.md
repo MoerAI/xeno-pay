@@ -8,7 +8,7 @@ AgentPay lets users grant AI agents a **one-time, on-chain payment authorization
 
 **Demo scenarios:**
 
-- **A, Normal pay**: Agent buys USB-C Hub ($42) against a $50 mandate, approved, `MandateSpent` event on-chain
+- **A, Normal pay**: Agent buys USB-C Hub ($42) against a $50 mandate → approved, receipt hash recorded (on-chain `MandateSpent` event when contract is deployed)
 - **B, Over-limit**: Agent requests $75 against $50 mandate, `amount_exceeds_mandate`, mandate stays Active
 - **C, Reuse blocked**: Agent tries to reuse the spent mandate, `mandate_already_spent` (409)
 

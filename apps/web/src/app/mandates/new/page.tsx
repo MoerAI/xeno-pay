@@ -29,7 +29,10 @@ const createMandateAbi = [
   },
 ] as const
 
-const agentOptions = ['agent-demo-1', 'agent-demo-2'] as const
+const agentOptions = [
+  { label: 'agent-demo-1', address: '0x0000000000000000000000000000000000000001' },
+  { label: 'agent-demo-2', address: '0x0000000000000000000000000000000000000002' },
+] as const
 const amountPresets = ['10', '50', '100'] as const
 const expiryOptions = [
   { label: '10 min', seconds: 10 * 60 },
@@ -113,7 +116,7 @@ export default function NewMandatePage() {
   const { address } = useAccount()
   const { writeContractAsync } = useWriteContract()
   const [step, setStep] = useState<FlowStep>('form')
-  const [agentId, setAgentId] = useState<(typeof agentOptions)[number]>('agent-demo-1')
+  const [agentId, setAgentId] = useState<string>('0x0000000000000000000000000000000000000001')
   const [maxAmountUsd, setMaxAmountUsd] = useState('50')
   const [merchantAllowlist, setMerchantAllowlist] = useState(['shop.example.com'])
   const [merchantInput, setMerchantInput] = useState('')
@@ -315,12 +318,12 @@ export default function NewMandatePage() {
                 <span className="text-sm font-semibold text-gray-200">Agent</span>
                 <select
                   value={agentId}
-                  onChange={(event) => setAgentId(event.target.value as (typeof agentOptions)[number])}
+                  onChange={(event) => setAgentId(event.target.value)}
                   className="w-full rounded-lg border border-gray-700 bg-gray-950 px-4 py-3 text-white outline-none transition-colors focus:border-blue-500"
                 >
                   {agentOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
+                    <option key={option.address} value={option.address}>
+                      {option.label}
                     </option>
                   ))}
                 </select>

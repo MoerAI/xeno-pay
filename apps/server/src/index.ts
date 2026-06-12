@@ -26,12 +26,12 @@ app.route('/agent', agentPayRouter);
 
 app.onError((err, c) => {
   logger.error('Unhandled error', { message: err.message });
-  const body: ErrorBody = { error: { code: 'not_found', message: err.message } };
+  const body: ErrorBody = { error: { code: 'mandate_not_found', message: 'Internal server error' } };
   return c.json(body, 500);
 });
 
 app.notFound((c) => {
-  const body: ErrorBody = { error: { code: 'not_found', message: 'Route not found' } };
+  const body: ErrorBody = { error: { code: 'mandate_not_found', message: 'Route not found' } };
   return c.json(body, 404);
 });
 
