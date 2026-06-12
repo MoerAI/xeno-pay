@@ -5,8 +5,9 @@ import { db } from './db.ts';
 import { env } from './env.ts';
 import { getIssuer } from './issuer/index.ts';
 import { logger } from './logger.ts';
+import { mandatesRouter } from './routes/mandates.ts';
 
-const app = new Hono();
+export const app = new Hono();
 
 app.use('*', cors({ origin: ['http://localhost:3000', 'http://localhost:3001'] }));
 
@@ -18,6 +19,8 @@ app.get('/health', (c) => {
     issuer: env.ISSUER_PROVIDER,
   });
 });
+
+app.route('/mandates', mandatesRouter);
 
 app.onError((err, c) => {
   logger.error('Unhandled error', { message: err.message });

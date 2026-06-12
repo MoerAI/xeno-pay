@@ -1,0 +1,254 @@
+import type { Database } from 'bun:sqlite';
+import { Hono } from 'hono';
+import { keccak256, toBytes } from 'viem';
+import { computePolicyHash, MandateStatus, maskCard, type CreateMandateRequest, type ErrorBody, type ErrorCode, type MandateView, type PolicyDocument } from '@agentpay/shared';
+import { publicClient, executorAddress } from '../chain.ts';
+import { db } from '../db.ts';
+import { env } from '../env.ts';
+import { generateCapabilityToken, hashCapabilityToken } from '../policy.ts';
+
+const zeroAddress = `0x${'00'.repeat(20)}`;
+const zeroHash = `0x${'00'.repeat(32)}` as `0x${string}`;
+
+interface MandateDbRow {
+  id: number;
+  chain_id: number;
+  contract_address: string | null;
+  onchain_mandate_id: number | null;
+  user_address: string;
+  agent_id: string;
+  policy_hash: `0x${string}`;
+  payment_ref_hash: `0x${string}`;
+  max_amount_cents: number;
+  currency: 'USD';
+  merchant_allowlist_json: string;
+  expires_at: number;
+  status: string;
+  capability_token_hash: string | null;
+  created_tx_hash: `0x${string}` | null;
+  spent_tx_hash: `0x${string}` | null;
+  nonce: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface UserRow {
+  id: number;
+  wallet_address: string;
+}
+
+interface PaymentMethodRow {
+  id: number;
+  last4: string | null;
+}
+
+export const mandatesRouter = createMandatesRouter(db);
+
+export function createMandatesRouter(database: Database): Hono {
+  const router = new Hono();
+
+  router.post('/', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Partial<CreateMandateRequest> | null;
+    if (!isCreateMandateRequest(body)) {
+      return c.json(errorBody('policy_hash_mismatch', 'Invalid mandate request'), 422);
+    }
+
+    const nonce = crypto.randomUUID();
+    const userAddress = body.userAddress.toLowerCase();
+    const merchantAllowlist = body.merchantAllowlist.map((merchant) => merchant.toLowerCase());
+    const policyDoc: PolicyDocument = {
+      version: 1,
+      userAddress,
+      agentId: body.agentId,
+      maxAmountCents: body.maxAmountCents,
+      currency: body.currency,
+      merchantAllowlist,
+      expiresAt: body.expiresAt,
+      nonce,
+    };
+    const policyHash = computePolicyHash(policyDoc);
+    const paymentRefHash = body.paymentMethodRef ? keccak256(toBytes(body.paymentMethodRef)) : zeroHash;
+
+    generateCapabilityToken(0, nonce, env.CAPABILITY_TOKEN_SECRET);
+    const result = database
+      .query(
+        `INSERT INTO mandates (
+          user_address, agent_id, policy_hash, payment_ref_hash, max_amount_cents,
+          currency, merchant_allowlist_json, expires_at, status, nonce
+        ) VALUES ($userAddress, $agentId, $policyHash, $paymentRefHash, $maxAmountCents, $currency, $merchantAllowlistJson, $expiresAt, 'draft', $nonce)`,
+      )
+      .run({
+        $userAddress: userAddress,
+        $agentId: body.agentId,
+        $policyHash: policyHash,
+        $paymentRefHash: paymentRefHash,
+        $maxAmountCents: body.maxAmountCents,
+        $currency: body.currency,
+        $merchantAllowlistJson: JSON.stringify(merchantAllowlist),
+        $expiresAt: body.expiresAt,
+        $nonce: nonce,
+      });
+
+    const mandateDraftId = Number(result.lastInsertRowid);
+    const capabilityToken = generateCapabilityToken(mandateDraftId, nonce, env.CAPABILITY_TOKEN_SECRET);
+    database
+      .query('UPDATE mandates SET capability_token_hash = $capabilityTokenHash, updated_at = unixepoch() WHERE id = $id')
+      .run({ $capabilityTokenHash: hashCapabilityToken(capabilityToken), $id: mandateDraftId });
+
+    ensureMockPaymentMethod(database, userAddress);
+
+    return c.json({
+      mandateDraftId,
+      policyHash,
+      paymentRefHash,
+      capabilityToken,
+      contractCall: {
+        functionName: 'createMandate',
+        args: [body.agentId, executorAddress ?? zeroAddress, policyHash, paymentRefHash, String(body.maxAmountCents), String(body.expiresAt)],
+      },
+    });
+  });
+
+  router.post('/:id/confirm', async (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+
+    const body = (await c.req.json().catch(() => null)) as { txHash?: string; onchainMandateId?: number } | null;
+    if (!body?.txHash || !Number.isInteger(body.onchainMandateId)) {
+      return c.json(errorBody('policy_hash_mismatch', 'Invalid confirmation request'), 422);
+    }
+
+    const txHash = body.txHash;
+    const onchainMandateId = body.onchainMandateId as number;
+
+    const mandate = getMandate(database, id);
+    if (!mandate) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+    if (mandate.status !== 'draft') {
+      return c.json(errorBody('mandate_already_spent', 'Mandate is not draft'), 409);
+    }
+
+    if (env.CONTRACT_ADDRESS) {
+      const receipt = await publicClient.getTransactionReceipt({ hash: txHash as `0x${string}` });
+      if (receipt.status !== 'success') {
+        return c.json(errorBody('policy_hash_mismatch', 'Mandate transaction did not succeed'), 422);
+      }
+    }
+
+    database
+      .query('UPDATE mandates SET status = ?, onchain_mandate_id = ?, created_tx_hash = ?, contract_address = ?, updated_at = unixepoch() WHERE id = ?')
+      .run('active', onchainMandateId, txHash, env.CONTRACT_ADDRESS, id);
+
+    return c.json({ ok: true, mandateId: id, status: 'active' });
+  });
+
+  router.get('/:id', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+
+    const mandate = getMandate(database, id);
+    if (!mandate) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+
+    return c.json(toMandateView(database, mandate));
+  });
+
+  router.get('/', (c) => {
+    const user = c.req.query('user')?.toLowerCase();
+    const mandates = user
+      ? database.query<MandateDbRow, [string]>('SELECT * FROM mandates WHERE user_address = ? ORDER BY created_at DESC').all(user)
+      : database.query<MandateDbRow, []>('SELECT * FROM mandates ORDER BY created_at DESC LIMIT 50').all();
+
+    return c.json({ mandates: mandates.map((mandate) => toMandateView(database, mandate)) });
+  });
+
+  return router;
+}
+
+function isCreateMandateRequest(body: Partial<CreateMandateRequest> | null): body is CreateMandateRequest {
+  return Boolean(
+    body &&
+      typeof body.userAddress === 'string' &&
+      body.userAddress.length > 0 &&
+      typeof body.agentId === 'string' &&
+      body.agentId.length > 0 &&
+      typeof body.maxAmountCents === 'number' &&
+      Number.isInteger(body.maxAmountCents) &&
+      body.maxAmountCents > 0 &&
+      body.currency === 'USD' &&
+      Array.isArray(body.merchantAllowlist) &&
+      body.merchantAllowlist.every((merchant) => typeof merchant === 'string' && merchant.length > 0) &&
+      Number.isInteger(body.expiresAt),
+  );
+}
+
+function ensureMockPaymentMethod(database: Database, userAddress: string): void {
+  database.query('INSERT OR IGNORE INTO users (wallet_address) VALUES (?)').run(userAddress);
+  const user = database.query<UserRow, [string]>('SELECT * FROM users WHERE wallet_address = ?').get(userAddress);
+  if (!user) {
+    throw new Error(`User upsert failed: ${userAddress}`);
+  }
+
+  const providerRef = `mock_ch_${userAddress.slice(2, 10)}`;
+  const existing = database.query<PaymentMethodRow, [number, string, string]>('SELECT id, last4 FROM payment_methods WHERE user_id = ? AND provider = ? AND provider_ref = ?').get(user.id, 'mock', providerRef);
+  if (!existing) {
+    database
+      .query('INSERT INTO payment_methods (user_id, provider, provider_ref, brand, last4, status) VALUES ($userId, $provider, $providerRef, $brand, $last4, $status)')
+      .run({ $userId: user.id, $provider: 'mock', $providerRef: providerRef, $brand: 'visa', $last4: '4242', $status: 'active' });
+  }
+}
+
+function getMandate(database: Database, id: number): MandateDbRow | null {
+  return database.query<MandateDbRow, [number]>('SELECT * FROM mandates WHERE id = ?').get(id) ?? null;
+}
+
+function toMandateView(database: Database, mandate: MandateDbRow): MandateView {
+  const paymentMethod = database
+    .query<PaymentMethodRow, [string, string]>('SELECT pm.id, pm.last4 FROM payment_methods pm JOIN users u ON u.id = pm.user_id WHERE u.wallet_address = ? AND pm.provider = ? ORDER BY pm.created_at DESC LIMIT 1')
+    .get(mandate.user_address, 'mock');
+  const createdTxHash = mandate.created_tx_hash ?? undefined;
+
+  return {
+    id: mandate.id,
+    status: mapMandateStatus(mandate.status),
+    userAddress: mandate.user_address,
+    agentId: mandate.agent_id,
+    maxAmountCents: mandate.max_amount_cents,
+    currency: mandate.currency,
+    merchantAllowlist: parseMerchantAllowlist(mandate.merchant_allowlist_json),
+    expiresAt: mandate.expires_at,
+    createdAt: mandate.created_at,
+    maskedPayment: paymentMethod?.last4 ? maskCard(paymentMethod.last4) : undefined,
+    createdTxHash,
+    spentTxHash: mandate.spent_tx_hash ?? undefined,
+    explorerUrl: createdTxHash ? `https://sepolia.mantlescan.xyz/tx/${createdTxHash}` : undefined,
+  };
+}
+
+function mapMandateStatus(status: string): MandateStatus {
+  if (status === 'active') return MandateStatus.Active;
+  if (status === 'spent') return MandateStatus.Spent;
+  if (status === 'revoked') return MandateStatus.Revoked;
+  if (status === 'expired') return MandateStatus.Expired;
+  if (status === 'failed') return MandateStatus.Failed;
+  return MandateStatus.None;
+}
+
+function parseMerchantAllowlist(value: string): string[] {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((merchant): merchant is string => typeof merchant === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function errorBody(code: ErrorCode, message: string): ErrorBody {
+  return { error: { code, message } };
+}
