@@ -42,6 +42,25 @@ interface PaymentMethodRow {
   last4: string | null;
 }
 
+interface LatestApprovedExecutionRow {
+  amount_cents: number;
+  receipt_hash: `0x${string}` | null;
+}
+
+interface ExecutionRow {
+  id: number;
+  mandate_id: number;
+  amount_cents: number;
+  currency: string;
+  merchant_domain: string | null;
+  status: string;
+  error_code: string | null;
+  provider_card_id: string | null;
+  receipt_hash: `0x${string}` | null;
+  onchain_tx_hash: `0x${string}` | null;
+  created_at: number;
+}
+
 export const mandatesRouter = createMandatesRouter(db);
 
 export function createMandatesRouter(database: Database): Hono {
@@ -145,6 +164,42 @@ export function createMandatesRouter(database: Database): Hono {
     return c.json({ ok: true, mandateId: id, status: 'active' });
   });
 
+  router.get('/:id/executions', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+
+    const executions = database
+      .query<ExecutionRow, [number]>(
+        `SELECT id, mandate_id, amount_cents, currency, merchant_domain, status, error_code,
+          provider_card_id, receipt_hash, onchain_tx_hash, created_at
+        FROM payment_executions WHERE mandate_id = ? ORDER BY created_at DESC, id DESC LIMIT 10`,
+      )
+      .all(id);
+
+    return c.json({ executions });
+  });
+
+  router.post('/:id/revoke', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+
+    const mandate = getMandate(database, id);
+    if (!mandate) {
+      return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
+    }
+    if (mandate.status !== 'active') {
+      return c.json(errorBody('mandate_revoked', 'Mandate is not active'), 409);
+    }
+
+    database.query("UPDATE mandates SET status = 'revoked', updated_at = unixepoch() WHERE id = ?").run(id);
+
+    return c.json({ ok: true });
+  });
+
   router.get('/:id', (c) => {
     const id = Number(c.req.param('id'));
     if (!Number.isInteger(id) || id <= 0) {
@@ -212,6 +267,9 @@ function toMandateView(database: Database, mandate: MandateDbRow): MandateView {
   const paymentMethod = database
     .query<PaymentMethodRow, [string, string]>('SELECT pm.id, pm.last4 FROM payment_methods pm JOIN users u ON u.id = pm.user_id WHERE u.wallet_address = ? AND pm.provider = ? ORDER BY pm.created_at DESC LIMIT 1')
     .get(mandate.user_address, 'mock');
+  const latestApprovedExecution = database
+    .query<LatestApprovedExecutionRow, [number]>("SELECT amount_cents, receipt_hash FROM payment_executions WHERE mandate_id = ? AND status = 'approved' ORDER BY created_at DESC, id DESC LIMIT 1")
+    .get(mandate.id);
   const createdTxHash = mandate.created_tx_hash ?? undefined;
 
   return {
@@ -220,11 +278,13 @@ function toMandateView(database: Database, mandate: MandateDbRow): MandateView {
     userAddress: mandate.user_address,
     agentId: mandate.agent_id,
     maxAmountCents: mandate.max_amount_cents,
+    actualAmountCents: latestApprovedExecution?.amount_cents,
     currency: mandate.currency,
     merchantAllowlist: parseMerchantAllowlist(mandate.merchant_allowlist_json),
     expiresAt: mandate.expires_at,
     createdAt: mandate.created_at,
     maskedPayment: paymentMethod?.last4 ? maskCard(paymentMethod.last4) : undefined,
+    receiptHash: latestApprovedExecution?.receipt_hash ?? undefined,
     createdTxHash,
     spentTxHash: mandate.spent_tx_hash ?? undefined,
     explorerUrl: createdTxHash ? `https://sepolia.mantlescan.xyz/tx/${createdTxHash}` : undefined,

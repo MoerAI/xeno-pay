@@ -173,6 +173,37 @@ describe('POST /agent/pay', () => {
     expect(countRows('issuer_cards')).toBe(1);
   });
 
+  it('lists latest executions for a mandate', async () => {
+    const mandate = await createActiveMandate();
+    const approvedResponse = await postPay(buildPayRequest(mandate, { idempotencyKey: 'idem-executions' }));
+    expect(approvedResponse.status).toBe(200);
+
+    const response = await app.request(`/mandates/${mandate.mandateId}/executions`);
+    const body = (await response.json()) as { executions: Array<{ status: string; provider_card_id: string | null; receipt_hash: string | null; onchain_tx_hash: string | null }> };
+
+    expect(response.status).toBe(200);
+    expect(body.executions).toHaveLength(1);
+    expect(body.executions[0]?.status).toBe('approved');
+    expect(body.executions[0]?.provider_card_id).toBeTruthy();
+    expect(body.executions[0]?.receipt_hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(body.executions[0]?.onchain_tx_hash).toBe(zeroHash);
+  });
+
+  it('revokes an active mandate and blocks future payment', async () => {
+    const mandate = await createActiveMandate();
+
+    const revokeResponse = await app.request(`/mandates/${mandate.mandateId}/revoke`, { method: 'POST' });
+    const revokeBody = (await revokeResponse.json()) as { ok: boolean };
+    const payResponse = await postPay(buildPayRequest(mandate));
+    const payBody = (await payResponse.json()) as ErrorBody;
+
+    expect(revokeResponse.status).toBe(200);
+    expect(revokeBody.ok).toBe(true);
+    expect(getMandateStatus(mandate.mandateId)).toBe('revoked');
+    expect(payResponse.status).toBe(409);
+    expect(payBody.error.code).toBe('mandate_revoked');
+  });
+
   it('rejects an invalid capability token before issuer execution', async () => {
     const mandate = await createActiveMandate();
 

@@ -1,7 +1,9 @@
 'use client'
 
-import { MandateStatus, type MandateView } from '@agentpay/shared'
+import { MandateStatus, type AgentPayRequest, type ErrorBody, type MandateView } from '@agentpay/shared'
 import Link from 'next/link'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { keccak256, toBytes } from 'viem'
 import { useMandates } from '@/hooks/useMandates'
 
 const statusLabels: Record<MandateStatus, string> = {
@@ -23,6 +25,24 @@ const statusClasses: Record<MandateStatus, string> = {
 }
 
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
+const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
+const zeroHash = `0x${'00'.repeat(32)}` as `0x${string}`
+
+interface ExecutionRow {
+  id: number
+  mandate_id: number
+  amount_cents: number
+  currency: string
+  merchant_domain: string | null
+  status: string
+  error_code: string | null
+  provider_card_id: string | null
+  receipt_hash: `0x${string}` | null
+  onchain_tx_hash: `0x${string}` | null
+  created_at: number
+}
+
+type ReuseState = { status: 'idle' | 'submitting'; error: ErrorBody['error'] | null }
 
 function formatCurrency(amountCents?: number) {
   if (amountCents === undefined) return '—'
@@ -34,6 +54,8 @@ function formatCurrency(amountCents?: number) {
 }
 
 function formatDate(timestamp: number) {
+  const timestampMs = timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -42,7 +64,7 @@ function formatDate(timestamp: number) {
     minute: '2-digit',
     timeZone: 'UTC',
     timeZoneName: 'short',
-  }).format(timestamp)
+  }).format(timestampMs)
 }
 
 function truncateHash(hash: `0x${string}`) {
@@ -80,10 +102,189 @@ function DetailItem({ label, value }: { label: string; value: string }) {
   )
 }
 
-function MandateCard({ mandate }: { mandate: MandateView }) {
+function isUsableHash(hash: `0x${string}` | null | undefined) {
+  return Boolean(hash && hash !== zeroHash)
+}
+
+function TraceStep({ label, state }: { label: string; state: 'passed' | 'failed' | 'pending' }) {
+  const icon = state === 'passed' ? '✓' : state === 'failed' ? '×' : '–'
+  const classes = state === 'passed' ? 'border-green-500/30 bg-green-500/10 text-green-300' : state === 'failed' ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-gray-700 bg-gray-950/70 text-gray-500'
+
+  return (
+    <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${classes}`}>
+      <span>{icon}</span>
+      <span>{label}</span>
+    </div>
+  )
+}
+
+function ExecutionTrace({ mandateId }: { mandateId: number }) {
+  const [executions, setExecutions] = useState<ExecutionRow[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    let isMounted = true
+
+    async function loadExecutions() {
+      try {
+        const response = await fetch(`${apiBaseUrl}/mandates/${mandateId}/executions`)
+        if (!response.ok) throw new Error('Failed to load executions')
+
+        const body = (await response.json()) as { executions: ExecutionRow[] }
+        if (isMounted) setExecutions(body.executions)
+      } catch {
+      } finally {
+        if (isMounted) setIsLoading(false)
+      }
+    }
+
+    void loadExecutions()
+
+    return () => {
+      isMounted = false
+    }
+  }, [mandateId])
+
+  const latestExecution = executions[0]
+  const policyState = latestExecution ? (latestExecution.error_code && !latestExecution.provider_card_id ? 'failed' : 'passed') : 'pending'
+  const cardState = latestExecution?.provider_card_id ? 'passed' : latestExecution && latestExecution.status !== 'pending' ? 'failed' : 'pending'
+  const paymentState = latestExecution?.status === 'approved' ? 'passed' : latestExecution?.error_code || latestExecution?.status === 'failed' || latestExecution?.status === 'rejected' ? 'failed' : 'pending'
+  const receiptState = isUsableHash(latestExecution?.onchain_tx_hash) ? 'passed' : latestExecution?.status === 'approved' ? 'failed' : 'pending'
+
+  return (
+    <section data-testid={`execution-trace-${mandateId}`} className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-gray-400">Execution trace</h3>
+          <p className="mt-1 text-sm text-gray-500">Latest payment attempt through policy, card issuance, payment, and receipt.</p>
+        </div>
+        {latestExecution ? <span className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">{latestExecution.status}</span> : null}
+      </div>
+
+      <div className="mt-4 grid gap-3 md:grid-cols-4">
+        <TraceStep label="Policy check" state={policyState} />
+        <TraceStep label="One-time card" state={cardState} />
+        <TraceStep label="Payment" state={paymentState} />
+        <TraceStep label="On-chain receipt" state={receiptState} />
+      </div>
+
+      {isLoading ? <p className="mt-4 text-sm text-gray-500">Loading execution trace...</p> : null}
+      {!isLoading && !latestExecution ? <p className="mt-4 text-sm text-gray-500">No execution attempts yet.</p> : null}
+      {latestExecution ? (
+        <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
+          <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-3">
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Receipt hash</p>
+            <p className="mt-1 break-all font-mono text-gray-200">{latestExecution.receipt_hash ?? 'pending'}</p>
+          </div>
+          <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-3">
+            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Tx hash</p>
+            <p className="mt-1 break-all font-mono text-gray-200">{latestExecution.onchain_tx_hash ?? 'pending'}</p>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () => void }) {
+  const [capabilityToken, setCapabilityToken] = useState('')
+  const [reuseState, setReuseState] = useState<ReuseState>({ status: 'idle', error: null })
+  const isBlocked = reuseState.error?.code === 'mandate_already_spent'
+
+  async function attemptReuse() {
+    setReuseState({ status: 'submitting', error: null })
+
+    const cartHash = keccak256(toBytes(JSON.stringify({ item: 'sticker', amountCents: 300 })))
+    const request: AgentPayRequest = {
+      mandateId: mandate.id,
+      agentId: mandate.agentId,
+      amountCents: 300,
+      currency: 'USD',
+      merchant: { domain: 'shop.example.com', name: 'AgentPay Demo Shop', category: 'computer_software_stores' },
+      cartHash,
+      cartSummary: 'Sticker x 1',
+      capabilityToken,
+      idempotencyKey: crypto.randomUUID(),
+    }
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/agent/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      })
+      const body = (await response.json()) as Partial<ErrorBody>
+
+      setReuseState({ status: 'idle', error: body.error ?? { code: 'not_found', message: response.ok ? 'Payment unexpectedly approved' : 'Reuse attempt failed' } })
+    } catch {
+      setReuseState({ status: 'idle', error: { code: 'not_found', message: 'Server unavailable. Check that the server is running.' } })
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/80 px-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <section className="w-full max-w-xl rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950 md:p-8">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">Reuse demo</p>
+            <h2 className="text-3xl font-bold tracking-tight text-white">Attempt reuse (Demo C)</h2>
+            <p className="text-sm leading-relaxed text-gray-400">
+              Paste the capability token to attempt reusing this spent mandate. This will demonstrate the reuse-block guarantee.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg border border-gray-700 px-3 py-2 text-sm font-semibold text-gray-300 transition-colors hover:border-gray-600 hover:text-white">
+            Close
+          </button>
+        </div>
+
+        <div className="mt-6 space-y-4">
+          <input
+            data-testid="reuse-token-input"
+            value={capabilityToken}
+            onChange={(event) => setCapabilityToken(event.target.value)}
+            placeholder="Paste capability token..."
+            className="w-full rounded-lg border border-gray-700 bg-gray-950 px-4 py-3 font-mono text-sm text-white outline-none transition-colors placeholder:text-gray-600 focus:border-blue-500"
+          />
+          <button
+            type="button"
+            data-testid="attempt-reuse"
+            disabled={reuseState.status === 'submitting' || capabilityToken.length === 0}
+            onClick={() => void attemptReuse()}
+            className="inline-flex w-full items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {reuseState.status === 'submitting' ? 'Attempting payment...' : 'Attempt payment'}
+          </button>
+        </div>
+
+        {isBlocked ? <div className="mt-5 rounded-lg border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm font-semibold text-green-300">Reuse blocked ✓</div> : null}
+        {reuseState.error ? (
+          <div data-testid="reuse-error" className="mt-5 rounded-lg border border-red-500/30 bg-red-500/10 p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-300">Server declined reuse</p>
+            <p className="mt-2 font-mono text-lg font-bold text-white">{reuseState.error.code}</p>
+            <p className="mt-1 text-sm text-red-200">{reuseState.error.message}</p>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  )
+}
+
+function MandateCard({ mandate, onTryReuse, onRevoked }: { mandate: MandateView; onTryReuse: (mandate: MandateView) => void; onRevoked: () => Promise<void> }) {
   const isSpent = mandate.status === MandateStatus.Spent
   const isActive = mandate.status === MandateStatus.Active
   const merchant = mandate.merchantAllowlist.join(', ')
+  const [isRevoking, setIsRevoking] = useState(false)
+
+  async function revokeMandate() {
+    setIsRevoking(true)
+    try {
+      const response = await fetch(`${apiBaseUrl}/mandates/${mandate.id}/revoke`, { method: 'POST' })
+      if (!response.ok) throw new Error('Failed to revoke mandate')
+      await onRevoked()
+    } finally {
+      setIsRevoking(false)
+    }
+  }
 
   return (
     <article
@@ -115,10 +316,9 @@ function MandateCard({ mandate }: { mandate: MandateView }) {
           {isSpent ? (
             <button
               type="button"
-              disabled
-              title="Mandate already spent — reuse blocked"
+              onClick={() => onTryReuse(mandate)}
               data-testid="try-reuse"
-              className="cursor-not-allowed rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2 text-sm font-semibold text-blue-300 opacity-80"
+              className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2 text-sm font-semibold text-blue-300 transition-colors hover:border-blue-400/50 hover:bg-blue-500/20"
             >
               Try reuse
             </button>
@@ -126,11 +326,12 @@ function MandateCard({ mandate }: { mandate: MandateView }) {
           {isActive ? (
             <button
               type="button"
-              disabled
+              disabled={isRevoking}
+              onClick={() => void revokeMandate()}
               data-testid="revoke-mandate"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-300 opacity-80"
+              className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-300 transition-colors hover:border-red-400/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Revoke
+              {isRevoking ? 'Revoking...' : 'Revoke'}
             </button>
           ) : null}
         </div>
@@ -164,12 +365,17 @@ function MandateCard({ mandate }: { mandate: MandateView }) {
         <ExplorerLink hash={mandate.createdTxHash} testId="tx-link-create" label="Create tx" />
         <ExplorerLink hash={mandate.spentTxHash} testId="tx-link-spent" label="Spent tx" />
       </div>
+
+      {isSpent ? <ExecutionTrace mandateId={mandate.id} /> : null}
     </article>
   )
 }
 
 export default function DashboardPage() {
-  const { mandates, isLoading } = useMandates()
+  const { mandates, isLoading, refetchMandates } = useMandates()
+  const [reuseMandate, setReuseMandate] = useState<MandateView | null>(null)
+  const sortedMandates = useMemo(() => mandates, [mandates])
+  const closeReuseModal = useCallback(() => setReuseMandate(null), [])
 
   return (
     <div data-testid="dashboard-page" className="space-y-8">
@@ -196,10 +402,10 @@ export default function DashboardPage() {
 
       {isLoading ? (
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-8 text-center text-gray-400">Loading mandates…</div>
-      ) : mandates.length > 0 ? (
+      ) : sortedMandates.length > 0 ? (
         <section data-testid="mandate-list" className="grid gap-5">
-          {mandates.map((mandate) => (
-            <MandateCard key={mandate.id} mandate={mandate} />
+          {sortedMandates.map((mandate) => (
+            <MandateCard key={mandate.id} mandate={mandate} onTryReuse={setReuseMandate} onRevoked={refetchMandates} />
           ))}
         </section>
       ) : (
@@ -216,6 +422,8 @@ export default function DashboardPage() {
           </Link>
         </section>
       )}
+
+      {reuseMandate ? <ReuseModal mandate={reuseMandate} onClose={closeReuseModal} /> : null}
     </div>
   )
 }
