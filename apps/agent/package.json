@@ -1,9 +1,18 @@
 {
   "name": "@agentpay/agent",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "scripts": { "typecheck": "tsc --noEmit" },
-  "dependencies": { "@agentpay/shared": "workspace:*" },
-  "devDependencies": { "typescript": "^5.0.0" }
+  "bin": { "agent": "./src/index.ts" },
+  "scripts": {
+    "agent": "bun run src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agentpay/shared": "workspace:*",
+    "viem": "^2.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/bun": "latest"
+  }
 }
