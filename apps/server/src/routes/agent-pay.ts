@@ -57,6 +57,18 @@ interface PaymentMethodRow {
   provider_ref: string;
 }
 
+class ConcurrentExecutionError extends Error {
+  constructor() {
+    super('Payment execution already in progress');
+  }
+}
+
+class ApprovedExecutionRaceError extends Error {
+  constructor(readonly execution: PaymentExecutionRow) {
+    super('Payment execution already approved');
+  }
+}
+
 export const agentPayRouter = createAgentPayRouter(db);
 
 export function createAgentPayRouter(database: Database, issuer: IssuerAdapter = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY)): Hono {
@@ -78,7 +90,19 @@ export function createAgentPayRouter(database: Database, issuer: IssuerAdapter =
       }
     }
 
-    const executionId = insertPendingExecution(database, body);
+    let executionId: number;
+    try {
+      executionId = insertPendingExecution(database, body);
+    } catch (error) {
+      if (error instanceof ApprovedExecutionRaceError) {
+        return c.json(await approvedResponseFromExecution(issuer, error.execution), 200);
+      }
+      if (error instanceof ConcurrentExecutionError) {
+        return c.json(errorBody('mandate_already_spent', 'Payment execution already in progress'), 409);
+      }
+      throw error;
+    }
+
     const mandate = getMandate(database, body.mandateId);
     if (!mandate) {
       rejectExecution(database, executionId, 'mandate_not_found');
@@ -189,10 +213,10 @@ function insertPendingExecution(database: Database, payRequest: AgentPayRequest)
   } catch (error) {
     const existing = getExecution(database, payRequest.mandateId, payRequest.idempotencyKey);
     if (existing?.status === 'approved') {
-      return existing.id;
+      throw new ApprovedExecutionRaceError(existing);
     }
     if (error instanceof Error && error.message.includes('UNIQUE')) {
-      throw new Error('Payment execution already in progress');
+      throw new ConcurrentExecutionError();
     }
     throw error;
   }

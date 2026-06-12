@@ -134,6 +134,20 @@ describe('POST /agent/pay', () => {
     expect(countRows('payment_executions')).toBe(1);
   });
 
+  it('blocks a repeated idempotency key while the first execution is pending', async () => {
+    const mandate = await createActiveMandate();
+    database
+      .query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, merchant_domain, cart_hash, status, idempotency_key) VALUES (?, 'mock', ?, 'USD', ?, ?, 'pending', ?)")
+      .run(mandate.mandateId, 4200, merchant.domain, `0x${'11'.repeat(32)}`, 'idem-pending');
+
+    const response = await postPay(buildPayRequest(mandate, { idempotencyKey: 'idem-pending' }));
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(409);
+    expect(body.error.code).toBe('mandate_already_spent');
+    expect(countRows('issuer_cards')).toBe(0);
+  });
+
   it('rejects over-amount payments without spending the mandate', async () => {
     const mandate = await createActiveMandate({ maxAmountCents: 5000 });
 
