@@ -25,3 +25,7 @@
 - `/mandates/new` keeps `capabilityToken` hidden through form/review/signing and renders it only on the success panel after `/mandates/:id/confirm` returns; do not persist it in browser storage.
 - When `NEXT_PUBLIC_CONTRACT_ADDRESS` is empty, web demo mode skips wagmi `writeContract`, uses the all-zero tx hash, still calls create/confirm APIs, and shows “Demo mode - no on-chain tx” instead of a MantleScan link.
 - Playwright evidence used the web app on port 3001 because port 3000 was occupied; API-down screenshot aborts `http://localhost:4242/mandates` to force the server-unavailable state.
+
+## [2026-06-12] Task 13 Demo Script
+- `scripts/demo.ts` is the one-command live local demo; it requires the real server on `http://localhost:4242`, writes narration to stderr, and keeps PASS/result output on stdout for evidence piping.
+- Demo cart hashes intentionally follow the Task 13 contract (`{ item, amountCents }`) while the existing CLI helper includes merchant domain in its dry-run hash.

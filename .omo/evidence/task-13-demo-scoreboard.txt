@@ -1,0 +1,12 @@
+Demo A: PASS — approved, receipt: 0x0fbcda5b2d5140ed393159cb7d8da263021452b3770c0516123789a77a849ae1, tx: 0x0000000000000000000000000000000000000000000000000000000000000000
+Demo B: PASS — amount_exceeds_mandate, mandate still Active
+Demo C: PASS — mandate_already_spent
+========================================
+AGENTPAY DEMO RESULTS
+========================================
+A: PASS  B: PASS  C: PASS
+A (normal pay $42):     PASS
+B (over-limit $75):     PASS
+C (reuse blocked $3):   PASS
+========================================
+All demos passed! ✓

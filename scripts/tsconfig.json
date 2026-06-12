@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "baseUrl": "..",
+    "paths": {
+      "@agentpay/shared": ["packages/shared/src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

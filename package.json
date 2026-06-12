@@ -8,8 +8,14 @@
   ],
   "scripts": {
     "typecheck": "bun run --filter '*' typecheck",
-    "demo": "echo 'demo script not yet implemented'",
+    "demo": "bun run scripts/demo.ts",
+    "demo:fast": "bun run scripts/demo.ts --fast",
+    "reset": "rm -f apps/server/agentpay.db && echo 'Database reset. Restart server to recreate.'",
     "agent": "bun run apps/agent/src/index.ts"
+  },
+  "dependencies": {
+    "@agentpay/shared": "workspace:*",
+    "viem": "^2.0.0"
   },
   "devDependencies": {
     "@types/bun": "^1.3.0"
