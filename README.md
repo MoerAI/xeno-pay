@@ -159,7 +159,7 @@ RealClaw officially supports Mantle alongside Solana. AgentPay packages its CLI 
 npx skills add https://github.com/MoerAI/xeno-pay
 ```
 
-RealClaw is currently in invite-only beta. The skill package is structured to be compatible with the OpenClaw/RealClaw skill format (`npx skills add`), and can be verified by examining `skills/agentpay-cli/SKILL.md` against the [byreal-git/byreal-agent-skills](https://github.com/byreal-git/byreal-agent-skills) reference format.
+RealClaw is currently in invite-only beta. The skill package is structured to be compatible with the OpenClaw/RealClaw skill format (`npx skills add`), and can be verified by examining `skills/agentpay-cli/SKILL.md` against the official reference format.
 
 ## Judging Criteria Mapping
 

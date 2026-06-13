@@ -21,7 +21,7 @@ function parsePositiveInt(value: string | undefined): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : NaN
 }
 
-const API_URL = Bun.env.NEXT_PUBLIC_API_URL ?? Bun.env.API_URL ?? 'http://localhost:4242'
+const API_URL = Bun.env.AGENTPAY_API_URL ?? Bun.env.NEXT_PUBLIC_API_URL ?? Bun.env.API_URL ?? 'http://localhost:4242'
 const AGENT_ID = Bun.env.AGENT_ID ?? 'agent-demo-1'
 const json = hasFlag('--json')
 

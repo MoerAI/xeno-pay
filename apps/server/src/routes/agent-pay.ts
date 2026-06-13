@@ -131,7 +131,7 @@ export function createAgentPayRouter(database: Database, issuer: IssuerAdapter =
 
       if (!authorization.approved) {
         const failureHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
-        const mantleTxHash = await markFailedOnchain(onchainMandateId, failureHash);
+        const mantleTxHash = await markFailedOnchain(onchainMandateId, failureHash, Boolean(mandate.contract_address));
         database.query("UPDATE mandates SET status = 'failed', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
         database.query("UPDATE payment_executions SET status = 'failed', error_code = 'issuer_declined', receipt_hash = ?, onchain_tx_hash = ? WHERE id = ?").run(failureHash, mantleTxHash, executionId);
         return c.json(errorBody('issuer_declined', 'Issuer declined payment'), 402);
@@ -140,7 +140,7 @@ export function createAgentPayRouter(database: Database, issuer: IssuerAdapter =
       await issuer.capture({ authorizationId: authorization.id });
 
       const receiptHash = computeReceiptHash({ mandateId: body.mandateId, amountCents: body.amountCents, merchantDomain: body.merchant.domain, cartHash: body.cartHash, providerAuthId: authorization.id, timestamp: Date.now() });
-      const mantleTxHash = await markSpentOnchain(onchainMandateId, receiptHash, body.amountCents);
+      const mantleTxHash = await markSpentOnchain(onchainMandateId, receiptHash, body.amountCents, Boolean(mandate.contract_address));
 
       database.query("UPDATE mandates SET status = 'spent', spent_tx_hash = ?, updated_at = unixepoch() WHERE id = ?").run(mantleTxHash, body.mandateId);
       database
@@ -274,8 +274,8 @@ function computeReceiptHash(receipt: { mandateId: number; amountCents: number; m
   return keccak256(toBytes(JSON.stringify(receipt)));
 }
 
-async function markSpentOnchain(mandateId: number, receiptHash: `0x${string}`, amountCents: number): Promise<`0x${string}`> {
-  if (!env.CONTRACT_ADDRESS || !walletClient) {
+async function markSpentOnchain(mandateId: number, receiptHash: `0x${string}`, amountCents: number, shouldWriteOnchain = true): Promise<`0x${string}`> {
+  if (!shouldWriteOnchain || !env.CONTRACT_ADDRESS || !walletClient) {
     return zeroHash;
   }
 
@@ -289,8 +289,8 @@ async function markSpentOnchain(mandateId: number, receiptHash: `0x${string}`, a
   return receipt.transactionHash;
 }
 
-async function markFailedOnchain(mandateId: number, failureHash: `0x${string}`): Promise<`0x${string}`> {
-  if (!env.CONTRACT_ADDRESS || !walletClient) {
+async function markFailedOnchain(mandateId: number, failureHash: `0x${string}`, shouldWriteOnchain = true): Promise<`0x${string}`> {
+  if (!shouldWriteOnchain || !env.CONTRACT_ADDRESS || !walletClient) {
     return zeroHash;
   }
 

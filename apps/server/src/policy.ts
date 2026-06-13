@@ -12,6 +12,7 @@ export interface MandateRow {
   merchant_allowlist_json: string;
   expires_at: number;
   status: string;
+  contract_address?: string | null;
   onchain_mandate_id?: number | null;
   capability_token_hash: string | null;
   nonce: string;

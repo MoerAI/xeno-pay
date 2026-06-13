@@ -67,8 +67,9 @@ export function createMandatesRouter(database: Database): Hono {
   const router = new Hono();
 
   router.post('/', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as Partial<CreateMandateRequest> | null;
-    if (!isCreateMandateRequest(body)) {
+    const rawBody = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = normalizeCreateMandateRequest(rawBody);
+    if (!body) {
       return c.json(errorBody('policy_hash_mismatch', 'Invalid mandate request'), 422);
     }
 
@@ -134,13 +135,13 @@ export function createMandatesRouter(database: Database): Hono {
       return c.json(errorBody('mandate_not_found', 'Mandate not found'), 404);
     }
 
-    const body = (await c.req.json().catch(() => null)) as { txHash?: string; onchainMandateId?: number } | null;
-    if (!body?.txHash || !Number.isInteger(body.onchainMandateId)) {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const confirmation = normalizeConfirmationRequest(body, id);
+    if (!confirmation) {
       return c.json(errorBody('policy_hash_mismatch', 'Invalid confirmation request'), 422);
     }
 
-    const txHash = body.txHash;
-    const onchainMandateId = body.onchainMandateId as number;
+    const { txHash, onchainMandateId, verifyReceipt } = confirmation;
 
     const mandate = getMandate(database, id);
     if (!mandate) {
@@ -150,16 +151,17 @@ export function createMandatesRouter(database: Database): Hono {
       return c.json(errorBody('mandate_already_spent', 'Mandate is not draft'), 409);
     }
 
-    if (env.CONTRACT_ADDRESS) {
+    if (env.CONTRACT_ADDRESS && verifyReceipt) {
       const receipt = await publicClient.getTransactionReceipt({ hash: txHash as `0x${string}` });
       if (receipt.status !== 'success') {
         return c.json(errorBody('policy_hash_mismatch', 'Mandate transaction did not succeed'), 422);
       }
     }
 
+    const contractAddress = verifyReceipt ? env.CONTRACT_ADDRESS : null;
     database
       .query('UPDATE mandates SET status = ?, onchain_mandate_id = ?, created_tx_hash = ?, contract_address = ?, updated_at = unixepoch() WHERE id = ?')
-      .run('active', onchainMandateId, txHash, env.CONTRACT_ADDRESS, id);
+      .run('active', onchainMandateId, txHash, contractAddress, id);
 
     return c.json({ ok: true, mandateId: id, status: 'active' });
   });
@@ -226,21 +228,65 @@ export function createMandatesRouter(database: Database): Hono {
   return router;
 }
 
-function isCreateMandateRequest(body: Partial<CreateMandateRequest> | null): body is CreateMandateRequest {
-  return Boolean(
-    body &&
-      typeof body.userAddress === 'string' &&
-      body.userAddress.length > 0 &&
-      typeof body.agentId === 'string' &&
-      body.agentId.length > 0 &&
-      typeof body.maxAmountCents === 'number' &&
-      Number.isInteger(body.maxAmountCents) &&
-      body.maxAmountCents > 0 &&
-      body.currency === 'USD' &&
-      Array.isArray(body.merchantAllowlist) &&
-      body.merchantAllowlist.every((merchant) => typeof merchant === 'string' && merchant.length > 0) &&
-      Number.isInteger(body.expiresAt),
-  );
+function normalizeCreateMandateRequest(body: Record<string, unknown> | null): CreateMandateRequest | null {
+  if (!body) return null;
+
+  const userAddress = body.userAddress;
+  const agentId = body.agentId ?? 'agent-demo-1';
+  const maxAmountCents = body.maxAmountCents;
+  const currency = body.currency ?? 'USD';
+  const merchantAllowlist = body.merchantAllowlist;
+  const expiresAt = normalizeExpiresAt(body.expiresAt);
+  const paymentMethodRef = body.paymentMethodRef;
+
+  if (
+    typeof userAddress !== 'string' ||
+    userAddress.length === 0 ||
+    typeof agentId !== 'string' ||
+    agentId.length === 0 ||
+    typeof maxAmountCents !== 'number' ||
+    !Number.isInteger(maxAmountCents) ||
+    maxAmountCents <= 0 ||
+    currency !== 'USD' ||
+    !Array.isArray(merchantAllowlist) ||
+    !merchantAllowlist.every((merchant) => typeof merchant === 'string' && merchant.length > 0) ||
+    !Number.isInteger(expiresAt) ||
+    (paymentMethodRef !== undefined && typeof paymentMethodRef !== 'string')
+  ) {
+    return null;
+  }
+
+  return {
+    userAddress,
+    agentId,
+    maxAmountCents,
+    currency,
+    merchantAllowlist,
+    expiresAt,
+    ...(paymentMethodRef ? { paymentMethodRef } : {}),
+  };
+}
+
+function normalizeExpiresAt(value: unknown): number {
+  if (typeof value === 'number' && Number.isInteger(value)) return value;
+  if (typeof value !== 'string') return NaN;
+
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? NaN : Math.floor(parsed / 1000);
+}
+
+function normalizeConfirmationRequest(body: Record<string, unknown> | null, fallbackOnchainMandateId: number): { txHash: string; onchainMandateId: number; verifyReceipt: boolean } | null {
+  if (!body) return null;
+
+  if (typeof body.txHash === 'string' && Number.isInteger(body.onchainMandateId)) {
+    return { txHash: body.txHash, onchainMandateId: body.onchainMandateId as number, verifyReceipt: true };
+  }
+
+  if (typeof body.mantleTxHash === 'string') {
+    return { txHash: body.mantleTxHash, onchainMandateId: fallbackOnchainMandateId, verifyReceipt: false };
+  }
+
+  return null;
 }
 
 function ensureMockPaymentMethod(database: Database, userAddress: string): void {

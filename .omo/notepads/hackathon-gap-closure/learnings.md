@@ -30,6 +30,11 @@
 - Covered problem, differentiator, target buyers, candidate revenue models, and Mantle fit without market size claims.
 - Kept Limitations (Honest) unchanged and avoided production-ready claims.
 
+## [2026-06-13] Mantle Sepolia deployment
+- AgentPaymentMandate deployed to 0x9824872b93D56D43FdB9D90b184948476E3987a3 on Mantle Sepolia chain 5003.
+- Deployment tx 0xa69506e2edfeb75f8e59e58837d59ef7c2f6635b9c7df88a93c7e4c63dd3ea44, block 39894465; verified with eth_getCode returning non-empty bytecode.
+- Foundry v1.7.1 active after foundryup; deployment used forge script with --legacy.
+
 ## [2026-06-13] Gap 4 RealClaw skill and JSON CLI
 - Agent CLI now supports `mandate-status --mandate <id> --json` using `GET /mandates/:id`; JSON stdout includes id, status, statusCode, maxAmountCents, merchantAllowlist, and expiresAt.
 - `shop --json` keeps narration on stderr and writes approved/rejected result envelopes to stdout for both normal and autonomous modes.
@@ -49,3 +54,8 @@
 - Server live mode now loads the repo-root .env before reading Bun.env, so /health reports contract 0x9824872b93D56D43FdB9D90b184948476E3987a3 even when started with bun run --cwd apps/server dev.
 - In live mode, scripts/demo.ts creates real on-chain mandates before confirming local drafts; Demo A and Demo D assert non-zero markSpent mantleTxHash values.
 - Verified Demo A tx 0x519902b1d4883f4096add51d72cd47536f4d662f0ab8655eb9ba40230c17fe7d in block 39895272 and Demo D tx 0xaff44270da9b6723034cb53f104bef611809fb8df01cb2c532b96ba337b572f6 in block 39895279 via eth_getTransactionReceipt status 0x1 to the deployed contract.
+
+## [2026-06-13] Gap 8 skill invocation + submission checklist
+- Result summary: SKILL.md transcript completed from mandate-status to approved shop receipt to Spent status, and final submission checklist passed typecheck, server tests (23), agent tests (13), contract tests (13), DB reset/restart, demo A/B/C/D, key leak check, forbidden-name grep, MantleScan HTTP 200, and contract address match.
+- Defects found/fixed: CLI now honors `AGENTPAY_API_URL`; skill/catalog merchant mismatch fixed to `agentpay-demo`; setup API accepts the mandated create/confirm curl shape; demo-hash-confirmed local mandates skip live on-chain writes; stale forbidden-name references removed from docs/evidence text.
+- SKILL.md strengthened: yes, merchant allowlist guidance now matches the CLI demo merchant. No remaining status -> shop -> receipt flow gaps found after fixes.

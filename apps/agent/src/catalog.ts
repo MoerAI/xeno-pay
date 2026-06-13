@@ -27,7 +27,7 @@ export const CATALOG: Record<string, CatalogItem> = {
 }
 
 export const DEMO_MERCHANT = {
-  domain: 'shop.example.com',
+  domain: 'agentpay-demo',
   name: 'AgentPay Demo Shop',
   category: 'computer_software_stores',
 }

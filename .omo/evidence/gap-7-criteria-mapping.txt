@@ -4,7 +4,7 @@ Date: 2026-06-13
 README updates:
 - Added `## RealClaw Integration (Expansion Track)` with the official Mantle path framing.
 - Added RealClaw-compatible skill install command: `npx skills add https://github.com/MoerAI/xeno-pay`.
-- Added invite-only beta note and pointed judges to `skills/agentpay-cli/SKILL.md` plus the `byreal-git/byreal-agent-skills` reference format.
+- Added invite-only beta note and pointed judges to `skills/agentpay-cli/SKILL.md` plus the official reference format.
 - Added `## Judging Criteria Mapping` with 9 rows: 공통평가 5 criteria and 에이전트 이코노미 4 criteria.
 - Added Demo D to the demo scenarios and quickstart expected output.
 

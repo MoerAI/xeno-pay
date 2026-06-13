@@ -44,7 +44,7 @@ Parse the JSON response and verify:
 
 - `status` is `Active`
 - `maxAmountCents` covers the item price
-- `merchantAllowlist` includes `shop.example.com`
+- `merchantAllowlist` includes `agentpay-demo`
 - `expiresAt` has not passed
 
 Always return the full mandate ID to the user. Do not abbreviate it.
