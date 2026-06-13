@@ -57,7 +57,7 @@ Agent CLI (scripted, deterministic)
 ## Contract
 
 - **Network**: Mantle Sepolia, chain 5003
-- **Contract**: `AgentPaymentMandate.sol`, deployment address TBD until the funded-wallet T3 deployment is complete
+- **Contract**: `AgentPaymentMandate.sol`, [0x9824872b93D56D43FdB9D90b184948476E3987a3](https://sepolia.mantlescan.xyz/address/0x9824872b93D56D43FdB9D90b184948476E3987a3)
 - **Explorer**: <https://sepolia.mantlescan.xyz/>
 - **Faucet**: <https://faucet.sepolia.mantle.xyz/>
 
