@@ -29,6 +29,12 @@
 - Added README Why This Matters section after What It Does for 사업 가능성 judging.
 - Covered problem, differentiator, target buyers, candidate revenue models, and Mantle fit without market size claims.
 - Kept Limitations (Honest) unchanged and avoided production-ready claims.
+
+## [2026-06-13] Gap 4 RealClaw skill and JSON CLI
+- Agent CLI now supports `mandate-status --mandate <id> --json` using `GET /mandates/:id`; JSON stdout includes id, status, statusCode, maxAmountCents, merchantAllowlist, and expiresAt.
+- `shop --json` keeps narration on stderr and writes approved/rejected result envelopes to stdout for both normal and autonomous modes.
+- Added `skills/agentpay-cli` as a RealClaw-compatible Mantle Skill with capability-token rules, user-confirmation guardrails, full tx hash evidence requirements, and local Bun CLI examples.
+
 ## [2026-06-13] Gap 5 Demo D autonomous recovery
 - Demo D now creates its own $50 mandate, confirms it with the demo mock tx hash, rejects mech-keyboard at $75 with amount_exceeds_mandate, then adapts to usb-c-hub at $42 and verifies the mandate is Spent.
 - The demo scoreboard now tracks A/B/C/D independently so Demo D failures do not hide A/B/C results.

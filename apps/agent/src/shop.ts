@@ -13,6 +13,19 @@ interface ShopOptions {
   agentId: string
   autonomous?: boolean
   maxAttempts?: number
+  json?: boolean
+}
+
+interface JsonPaymentApprovedOutput extends AgentPayResponse {
+  status: 'approved'
+  attempts?: number
+}
+
+interface JsonPaymentErrorOutput {
+  error: {
+    code: string
+    message: string
+  }
 }
 
 interface JsonResponse<T> {
@@ -113,19 +126,50 @@ function mandateStatusName(status: MandateStatus): string {
   return MandateStatus[status] ?? `unknown(${status})`
 }
 
+function writeJsonOutput(data: JsonPaymentApprovedOutput | JsonPaymentErrorOutput | AgentPayRequest): void {
+  console.log(JSON.stringify(data))
+}
+
+function writePaymentApproval(data: AgentPayResponse, attempts?: number): void {
+  writeJsonOutput({
+    status: 'approved',
+    ...(attempts ? { attempts } : {}),
+    receiptHash: data.receiptHash,
+    mantleTxHash: data.mantleTxHash,
+    maskedPayment: data.maskedPayment,
+  })
+}
+
+function writePaymentError(code: string, message: string): void {
+  writeJsonOutput({ error: { code, message } })
+}
+
+function errorCodeForMandateStatus(status: MandateStatus): ErrorCode {
+  if (status === MandateStatus.Spent) return 'mandate_already_spent'
+  if (status === MandateStatus.Revoked) return 'mandate_revoked'
+  if (status === MandateStatus.Expired) return 'mandate_expired'
+  if (status === MandateStatus.None) return 'mandate_not_found'
+  return 'issuer_declined'
+}
+
 async function preflightMandate(opts: ShopOptions): Promise<MandateView> {
   let response: JsonResponse<MandateView | ErrorBody>
 
   try {
     response = await requestJson<MandateView | ErrorBody>(`${opts.apiUrl}/mandates/${opts.mandate}`)
   } catch (err) {
-    console.error(`Preflight failed: ${err instanceof Error ? err.message : err}`)
+    const message = err instanceof Error ? err.message : String(err)
+    console.error(`Preflight failed: ${message}`)
+    if (opts.json) writePaymentError('network_error', message)
     process.exit(2)
   }
 
   if (!response.ok) {
     const err = response.data as ErrorBody
-    console.error(`Preflight failed: ${err.error?.message ?? `HTTP ${response.status}`}`)
+    const code = err.error?.code ?? 'mandate_not_found'
+    const message = err.error?.message ?? `HTTP ${response.status}`
+    console.error(`Preflight failed: ${message}`)
+    if (opts.json) writePaymentError(code, message)
     process.exit(2)
   }
 
@@ -133,12 +177,16 @@ async function preflightMandate(opts: ShopOptions): Promise<MandateView> {
   const now = Math.floor(Date.now() / 1000)
 
   if (mandate.status !== MandateStatus.Active) {
-    console.error(`Preflight failed: mandate #${opts.mandate} is ${mandateStatusName(mandate.status)}, not active`)
+    const message = `Mandate #${opts.mandate} is ${mandateStatusName(mandate.status)}, not active`
+    console.error(`Preflight failed: ${message}`)
+    if (opts.json) writePaymentError(errorCodeForMandateStatus(mandate.status), message)
     process.exit(2)
   }
 
   if (mandate.expiresAt <= now) {
-    console.error(`Preflight failed: mandate #${opts.mandate} expired at ${mandate.expiresAt}`)
+    const message = `Mandate #${opts.mandate} expired at ${mandate.expiresAt}`
+    console.error(`Preflight failed: ${message}`)
+    if (opts.json) writePaymentError('mandate_expired', message)
     process.exit(2)
   }
 
@@ -173,7 +221,9 @@ async function runAutonomousShop(opts: ShopOptions, initialItem: CatalogItem): P
       response = await attemptPayment(opts.apiUrl, request)
     } catch (err) {
       if (!hasAttemptsRemaining(attemptsMade, maxAttempts)) {
-        console.error(`max attempts reached after network error: ${err instanceof Error ? err.message : err}`)
+        const message = `Max attempts reached after network error: ${err instanceof Error ? err.message : String(err)}`
+        console.error(message)
+        if (opts.json) writePaymentError('network_error', message)
         process.exit(1)
       }
 
@@ -182,12 +232,7 @@ async function runAutonomousShop(opts: ShopOptions, initialItem: CatalogItem): P
     }
 
     if (response.ok && 'status' in response.data && response.data.status === 'approved') {
-      console.log(JSON.stringify({
-        status: 'approved',
-        attempts: attemptsMade,
-        receiptHash: response.data.receiptHash,
-        mandateTxHash: response.data.mantleTxHash,
-      }))
+      writePaymentApproval(response.data, attemptsMade)
       process.exit(0)
     }
 
@@ -196,14 +241,18 @@ async function runAutonomousShop(opts: ShopOptions, initialItem: CatalogItem): P
     const strategy = errorCode ? selectStrategy(errorCode) : 'stop'
 
     if (!errorCode || strategy === 'stop') {
-      console.error(`Payment stopped: ${errorCode ?? 'unknown'} - ${err.error?.message ?? 'Unknown error'}`)
+      const message = err.error?.message ?? 'Unknown error'
+      console.error(`Payment stopped: ${errorCode ?? 'unknown'} - ${message}`)
       if (errorCode) console.error(`Recommended action: ${recommendedAction(errorCode)}`)
+      if (opts.json) writePaymentError(errorCode ?? 'unknown', message)
       process.exit(2)
     }
 
     if (strategy === 'adapt') {
       if (!hasAttemptsRemaining(attemptsMade, maxAttempts)) {
-        console.error('max attempts reached')
+        const message = 'Max attempts reached'
+        console.error(message)
+        if (opts.json) writePaymentError('amount_exceeds_mandate', message)
         process.exit(1)
       }
 
@@ -211,8 +260,10 @@ async function runAutonomousShop(opts: ShopOptions, initialItem: CatalogItem): P
       const alternative = selectAlternativeItem(failedItems, mandate.maxAmountCents, Object.values(CATALOG))
 
       if (!alternative) {
-        console.error(`Payment stopped: ${errorCode} - no alternative item within ${mandate.maxAmountCents} cents`)
+        const message = `No alternative item within ${mandate.maxAmountCents} cents`
+        console.error(`Payment stopped: ${errorCode} - ${message}`)
         console.error(`Recommended action: ${recommendedAction(errorCode)}`)
+        if (opts.json) writePaymentError(errorCode, message)
         process.exit(2)
       }
 
@@ -226,6 +277,7 @@ async function runAutonomousShop(opts: ShopOptions, initialItem: CatalogItem): P
   }
 
   console.error('max attempts reached')
+  if (opts.json) writePaymentError('max_attempts_reached', 'Max attempts reached')
   process.exit(1)
 }
 
@@ -253,7 +305,7 @@ export async function shopCommand(opts: ShopOptions): Promise<void> {
 
   if (opts.dryRun) {
     console.error(`\nDRY RUN - Request payload:`)
-    console.log(JSON.stringify(request, null, 2))
+    console.log(JSON.stringify(request, null, opts.json ? 0 : 2))
     console.error(`\nDry run complete. Use without --dry-run to send.`)
     process.exit(0)
   }
@@ -270,23 +322,35 @@ export async function shopCommand(opts: ShopOptions): Promise<void> {
     const data = response.data
 
     if (response.ok && 'status' in data && data.status === 'approved') {
-      console.log(`\nPAYMENT APPROVED`)
-      console.log(`----------------------------------------`)
-      console.log(`Payment: ${data.maskedPayment}`)
-      console.log(`Receipt: ${data.receiptHash}`)
-      console.log(`Mantle TX: ${data.mantleTxHash}`)
-      console.log(`Explorer: https://sepolia.mantlescan.xyz/tx/${data.mantleTxHash}`)
+      if (opts.json) {
+        writePaymentApproval(data)
+      } else {
+        console.log(`\nPAYMENT APPROVED`)
+        console.log(`----------------------------------------`)
+        console.log(`Payment: ${data.maskedPayment}`)
+        console.log(`Receipt: ${data.receiptHash}`)
+        console.log(`Mantle TX: ${data.mantleTxHash}`)
+        console.log(`Explorer: https://sepolia.mantlescan.xyz/tx/${data.mantleTxHash}`)
+      }
       process.exit(0)
     } else {
       const err = data as ErrorBody
-      console.log(`\nPAYMENT DECLINED`)
-      console.log(`----------------------------------------`)
-      console.log(`Code: ${err.error?.code ?? 'unknown'}`)
-      console.log(`Reason: ${err.error?.message ?? 'Unknown error'}`)
+      const code = err.error?.code ?? 'unknown'
+      const message = err.error?.message ?? 'Unknown error'
+      if (opts.json) {
+        writePaymentError(code, message)
+      } else {
+        console.log(`\nPAYMENT DECLINED`)
+        console.log(`----------------------------------------`)
+        console.log(`Code: ${code}`)
+        console.log(`Reason: ${message}`)
+      }
       process.exit(2)
     }
   } catch (err) {
-    console.error(`\nUnexpected error:`, err instanceof Error ? err.message : err)
+    const message = err instanceof Error ? err.message : String(err)
+    console.error(`\nUnexpected error:`, message)
+    if (opts.json) writePaymentError('network_error', message)
     process.exit(1)
   }
 }

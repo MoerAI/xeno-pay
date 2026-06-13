@@ -1,0 +1,39 @@
+Gap 4 skill format evidence
+Date: 2026-06-13
+
+Files created:
+- skills/agentpay-cli/SKILL.md
+- skills/agentpay-cli/README.md
+
+SKILL.md frontmatter shape:
+---
+name: agentpay-cli
+description: "RealClaw-compatible Mantle Skill for AgentPay one-time payment mandates: check mandate status, execute confirmed payments with capability tokens, and return full Mantle transaction evidence for agent commerce workflows."
+metadata:
+  openclaw:
+    homepage: https://github.com/MoerAI/xeno-pay
+    requires:
+      bins:
+        - bun
+      env:
+        - AGENTPAY_API_URL
+    install:
+      - kind: node
+        package: "xeno-pay"
+        global: false
+---
+
+Required body coverage:
+- When to use this skill: present in "When to Use This Skill"
+- Mandate status check: present in "Check Mandate Status"
+- Payment execution without --autonomous: present in "Execute Payment"
+- Payment execution with --autonomous: present in "Execute Payment"
+- Capability token rules: present in "Capability Token Rules"
+- Full tx hash and mandate ID rule: present in "Payment Evidence Rules"
+- User confirmation rule: present as "NEVER execute payment without user confirmation"
+
+README framing and install:
+- Contains "RealClaw Expansion Track: Mantle-compatible Skill"
+- Contains standard install example: npx skills add https://github.com/MoerAI/xeno-pay
+
+Forbidden phrase search across skills/ and README.md: 0 matches

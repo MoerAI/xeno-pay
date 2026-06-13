@@ -1,0 +1,58 @@
+Gap 4 JSON CLI evidence
+Date: 2026-06-13
+
+Command: bun run typecheck
+Result:
+$ bun run --filter '*' typecheck
+@agentpay/shared typecheck: Exited with code 0
+@agentpay/agent typecheck: Exited with code 0
+@agentpay/server typecheck: Exited with code 0
+@agentpay/web typecheck: Exited with code 0
+
+Command: bun test apps/agent
+Result:
+13 pass
+0 fail
+14 expect() calls
+Ran 13 tests across 1 file.
+
+Command: bun run agent -- mandate-status --mandate 1 --json 2>/dev/null | jq .
+Result:
+{
+  "id": 1,
+  "status": "Active",
+  "statusCode": 1,
+  "maxAmountCents": 5000,
+  "merchantAllowlist": [
+    "shop.example.com"
+  ],
+  "expiresAt": 4102444800
+}
+
+Command: bun run agent -- shop --item sticker --mandate 1 --token <redacted-invalid-token> --json 2>/dev/null | jq .
+Result:
+{
+  "error": {
+    "code": "invalid_capability_token",
+    "message": "Invalid capability token"
+  }
+}
+
+Command: bun run agent -- shop --item sticker --mandate <fresh-mandate-id> --token <redacted-capability-token> --json 2>/dev/null | jq .
+Result:
+{
+  "mandateId": 10,
+  "status": "approved",
+  "receiptHash": "0x467cb89f4824efa50a50844b69cd8a8f973f2cf8187c6a6cb7eb4cde798fb406",
+  "mantleTxHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "maskedPayment": "virtual_card_****4058"
+}
+
+Command: bun run agent -- shop --item sticker --mandate 1 --token <redacted-invalid-token> --autonomous --max-attempts 1 --json 2>/dev/null | jq .
+Result:
+{
+  "error": {
+    "code": "invalid_capability_token",
+    "message": "Invalid capability token"
+  }
+}
