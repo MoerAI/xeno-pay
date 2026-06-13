@@ -282,7 +282,7 @@ function normalizeConfirmationRequest(body: Record<string, unknown> | null, fall
     return { txHash: body.txHash, onchainMandateId: body.onchainMandateId as number, verifyReceipt: true };
   }
 
-  if (typeof body.mantleTxHash === 'string') {
+  if (!env.CONTRACT_ADDRESS && typeof body.mantleTxHash === 'string') {
     return { txHash: body.mantleTxHash, onchainMandateId: fallbackOnchainMandateId, verifyReceipt: false };
   }
 
