@@ -44,3 +44,8 @@
 - README Judging Criteria Mapping covers all 9 hackathon criteria with 기준, 우리의 답, and 증빙(커맨드/링크/파일).
 - `.omo/evidence/gap-6-live-tx-hashes.json` was not present during the update, so criteria row 9 points to gap-6 evidence as the placeholder.
 - Demo D is documented as the autonomous recovery story: $75 request rejected, mandate limit queried, $42 alternative selected, approved without human intervention.
+
+## [2026-06-13] Gap 6 live Mantle tx verification
+- Server live mode now loads the repo-root .env before reading Bun.env, so /health reports contract 0x9824872b93D56D43FdB9D90b184948476E3987a3 even when started with bun run --cwd apps/server dev.
+- In live mode, scripts/demo.ts creates real on-chain mandates before confirming local drafts; Demo A and Demo D assert non-zero markSpent mantleTxHash values.
+- Verified Demo A tx 0x519902b1d4883f4096add51d72cd47536f4d662f0ab8655eb9ba40230c17fe7d in block 39895272 and Demo D tx 0xaff44270da9b6723034cb53f104bef611809fb8df01cb2c532b96ba337b572f6 in block 39895279 via eth_getTransactionReceipt status 0x1 to the deployed contract.

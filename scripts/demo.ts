@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 
 import { randomUUID } from 'node:crypto'
-import { keccak256, toBytes } from 'viem'
+import { createPublicClient, createWalletClient, fallback, http, keccak256, toBytes } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
+import { mantleSepoliaTestnet } from 'viem/chains'
 import { MandateStatus, type AgentPayRequest, type AgentPayResponse, type CreateMandateRequest, type CreateMandateResponse, type ErrorBody, type MandateView } from '@agentpay/shared'
 import { CATALOG, DEMO_MERCHANT } from '../apps/agent/src/catalog.ts'
 import { attemptPayment, hasAttemptsRemaining, selectAlternativeItem, selectStrategy } from '../apps/agent/src/shop.ts'
@@ -11,6 +13,7 @@ const AGENT_ID = 'agent-demo-1'
 const USER_ADDRESS = '0xdemo0000000000000000000000000000000000a1'
 const MANDATE_MAX_AMOUNT_CENTS = 5000
 const MANDATE_TX_HASH = `0x${'ab'.repeat(32)}` as `0x${string}`
+const ZERO_ADDRESS = `0x${'00'.repeat(20)}` as `0x${string}`
 const fast = process.argv.includes('--fast')
 
 type DemoKey = 'A' | 'B' | 'C' | 'D'
@@ -19,6 +22,11 @@ type DemoStatus = 'PASS' | 'FAIL'
 interface ConfirmedMandate {
   mandateId: number
   capabilityToken: string
+}
+
+interface HealthResponse {
+  ok: boolean
+  contract: `0x${string}` | null
 }
 
 interface JsonResponse<T> {
@@ -33,6 +41,46 @@ const results: Record<DemoKey, DemoStatus> = {
   C: 'FAIL',
   D: 'FAIL',
 }
+
+const publicClient = createPublicClient({
+  chain: mantleSepoliaTestnet,
+  transport: fallback([
+    http('https://rpc.sepolia.mantle.xyz'),
+    http('https://mantle-sepolia.drpc.org'),
+    http('https://rpc.ankr.com/mantle_sepolia'),
+  ]),
+})
+
+const agentPaymentMandateAbi = [
+  {
+    type: 'function',
+    name: 'createMandate',
+    inputs: [
+      { name: 'agent', type: 'address' },
+      { name: 'executor', type: 'address' },
+      { name: 'policyHash', type: 'bytes32' },
+      { name: 'paymentRefHash', type: 'bytes32' },
+      { name: 'maxAmount', type: 'uint256' },
+      { name: 'expiresAt', type: 'uint64' },
+    ],
+    outputs: [{ name: 'mandateId', type: 'uint256' }],
+    stateMutability: 'nonpayable',
+  },
+  {
+    type: 'event',
+    name: 'MandateCreated',
+    inputs: [
+      { name: 'mandateId', type: 'uint256', indexed: true },
+      { name: 'user', type: 'address', indexed: true },
+      { name: 'agent', type: 'address', indexed: true },
+      { name: 'policyHash', type: 'bytes32', indexed: false },
+      { name: 'maxAmount', type: 'uint256', indexed: false },
+      { name: 'expiresAt', type: 'uint64', indexed: false },
+    ],
+  },
+] as const
+
+const mandateCreatedTopic = keccak256(toBytes('MandateCreated(uint256,address,address,bytes32,uint256,uint64)'))
 
 function narrate(message: string): void {
   console.error(message)
@@ -60,12 +108,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<JsonRes
   }
 }
 
-async function checkServerHealth(): Promise<void> {
+async function checkServerHealth(): Promise<HealthResponse> {
   try {
-    const response = await fetch(`${API_URL}/health`)
-    if (!response.ok) {
-      throw new Error(`Health check returned HTTP ${response.status}`)
-    }
+    const response = await requestJson<HealthResponse>('/health')
+    if (!response.ok) throw new Error(`Health check returned HTTP ${response.status}`)
+    return response.body
   } catch {
     console.error(`ERROR: Server not running at ${API_URL}`)
     process.exit(1)
@@ -106,7 +153,45 @@ function createMandatePayload(): CreateMandateRequest {
   }
 }
 
-async function createConfirmedMandate(label: string, onchainMandateId: number): Promise<ConfirmedMandate> {
+function getWalletClient() {
+  const privateKey = Bun.env.EXECUTOR_PRIVATE_KEY as `0x${string}` | undefined
+  if (!privateKey) throw new Error('EXECUTOR_PRIVATE_KEY is required for live contract demo')
+
+  return createWalletClient({
+    account: privateKeyToAccount(privateKey),
+    chain: mantleSepoliaTestnet,
+    transport: fallback([
+      http('https://rpc.sepolia.mantle.xyz'),
+      http('https://mantle-sepolia.drpc.org'),
+      http('https://rpc.ankr.com/mantle_sepolia'),
+    ]),
+  })
+}
+
+function mandateIdFromReceipt(contractAddress: `0x${string}`, logs: { address: string; topics: readonly `0x${string}`[] }[]): number {
+  const createdLog = logs.find((log) => log.address.toLowerCase() === contractAddress.toLowerCase() && log.topics[0] === mandateCreatedTopic)
+  assertDemo(createdLog?.topics[1], 'Live createMandate receipt did not include MandateCreated mandateId')
+  return Number(BigInt(createdLog.topics[1]))
+}
+
+async function createLiveMandate(contractAddress: `0x${string}`, createResponse: CreateMandateResponse): Promise<{ txHash: `0x${string}`; onchainMandateId: number }> {
+  const walletClient = getWalletClient()
+  const accountAddress = walletClient.account.address
+  const executorAddress = (Bun.env.EXECUTOR_ADDRESS ?? accountAddress) as `0x${string}`
+  const [, , policyHash, paymentRefHash, maxAmount, expiresAt] = createResponse.contractCall.args
+
+  const txHash = await walletClient.writeContract({
+    address: contractAddress,
+    abi: agentPaymentMandateAbi,
+    functionName: 'createMandate',
+    args: [accountAddress, executorAddress, policyHash, paymentRefHash, BigInt(maxAmount), BigInt(expiresAt)],
+  })
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash })
+  assertDemo(receipt.status === 'success', `Live createMandate tx failed: ${txHash}`)
+  return { txHash: receipt.transactionHash, onchainMandateId: mandateIdFromReceipt(contractAddress, receipt.logs) }
+}
+
+async function createConfirmedMandate(label: string, fallbackOnchainMandateId: number, contractAddress: `0x${string}` | null): Promise<ConfirmedMandate> {
   narrate(`${label}: creating $50 mandate`)
   const createResponse = await requestJson<CreateMandateResponse>('/mandates', {
     method: 'POST',
@@ -119,11 +204,15 @@ async function createConfirmedMandate(label: string, onchainMandateId: number): 
   assertDemo(typeof createResponse.body.capabilityToken === 'string' && createResponse.body.capabilityToken.length > 0, `${label}: create response missing capabilityToken`)
 
   const mandateId = createResponse.body.mandateDraftId
+  const confirmation = contractAddress
+    ? await createLiveMandate(contractAddress, createResponse.body)
+    : { txHash: MANDATE_TX_HASH, onchainMandateId: fallbackOnchainMandateId }
+
   narrate(`${label}: confirming mandate #${mandateId}`)
   const confirmResponse = await requestJson<{ ok: boolean; mandateId: number; status: string }>(`/mandates/${mandateId}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ txHash: MANDATE_TX_HASH, onchainMandateId }),
+    body: JSON.stringify(confirmation),
   })
 
   assertDemo(confirmResponse.ok, `${label}: confirm mandate failed with HTTP ${confirmResponse.status}`)
@@ -160,8 +249,12 @@ async function postAgentPay<T>(request: AgentPayRequest): Promise<JsonResponse<T
   })
 }
 
-async function runDemoA(): Promise<ConfirmedMandate> {
-  const mandate = await createConfirmedMandate('Demo A', 1)
+function assertNonZeroMantleTx(label: string, txHash: `0x${string}`): void {
+  assertDemo(txHash !== ZERO_ADDRESS, `${label}: expected non-zero live mantleTxHash`)
+}
+
+async function runDemoA(contractAddress: `0x${string}` | null): Promise<ConfirmedMandate> {
+  const mandate = await createConfirmedMandate('Demo A', 1, contractAddress)
   narrate('Demo A: buying usb-c-hub for $42')
 
   const response = await postAgentPay<AgentPayResponse | ErrorBody>(buildPayRequest(mandate, 'usb-c-hub'))
@@ -169,6 +262,7 @@ async function runDemoA(): Promise<ConfirmedMandate> {
   assertDemo('status' in response.body && response.body.status === 'approved', 'Demo A: response status was not approved')
   assertDemo(response.body.receiptHash.startsWith('0x'), 'Demo A: receiptHash did not start with 0x')
   assertDemo(/^virtual_card_\*{4}\d{4}$/.test(response.body.maskedPayment), `Demo A: unexpected maskedPayment ${response.body.maskedPayment}`)
+  if (contractAddress) assertNonZeroMantleTx('Demo A', response.body.mantleTxHash)
 
   results.A = 'PASS'
   console.log(`Demo A: PASS — approved, receipt: ${response.body.receiptHash}, tx: ${response.body.mantleTxHash}`)
@@ -176,8 +270,8 @@ async function runDemoA(): Promise<ConfirmedMandate> {
   return mandate
 }
 
-async function runDemoB(): Promise<void> {
-  const mandate = await createConfirmedMandate('Demo B', 2)
+async function runDemoB(contractAddress: `0x${string}` | null): Promise<void> {
+  const mandate = await createConfirmedMandate('Demo B', 2, contractAddress)
   narrate('Demo B: buying mech-keyboard for $75')
 
   const response = await postAgentPay<AgentPayResponse | ErrorBody>(buildPayRequest(mandate, 'mech-keyboard'))
@@ -208,8 +302,8 @@ async function runDemoC(mandate: ConfirmedMandate | null): Promise<void> {
 }
 
 
-async function runDemoD(): Promise<void> {
-  const mandate = await createConfirmedMandate('Demo D', 4)
+async function runDemoD(contractAddress: `0x${string}` | null): Promise<void> {
+  const mandate = await createConfirmedMandate('Demo D', 4, contractAddress)
   const maxAttempts = 2
   let attemptsMade = 0
   const initialItem = CATALOG['mech-keyboard']
@@ -235,6 +329,7 @@ async function runDemoD(): Promise<void> {
   const secondResponse = await attemptPayment(API_URL, buildPayRequest(mandate, 'usb-c-hub'))
   assertDemo(secondResponse.ok, `Demo D: expected attempt 2 approval, got HTTP ${secondResponse.status}`)
   assertDemo('status' in secondResponse.data && secondResponse.data.status === 'approved', 'Demo D: attempt 2 response status was not approved')
+  if (contractAddress) assertNonZeroMantleTx('Demo D', secondResponse.data.mantleTxHash)
   console.log(`Demo D: attempt 2 approved — item=${alternative.key}, receipt: ${secondResponse.data.receiptHash}, tx: ${secondResponse.data.mantleTxHash}`)
 
   narrate(`Demo D: verifying mandate #${mandate.mandateId} is Spent`)
@@ -273,19 +368,19 @@ function printScoreboard(): void {
 
 async function main(): Promise<void> {
   narrate(`Checking server health at ${API_URL}/health`)
-  await checkServerHealth()
+  const health = await checkServerHealth()
   await pause()
 
   let demoAMandate: ConfirmedMandate | null = null
 
   try {
-    demoAMandate = await runDemoA()
+    demoAMandate = await runDemoA(health.contract)
   } catch (error) {
     reportFailure('A', error)
   }
 
   try {
-    await runDemoB()
+    await runDemoB(health.contract)
   } catch (error) {
     reportFailure('B', error)
   }
@@ -297,7 +392,7 @@ async function main(): Promise<void> {
   }
 
   try {
-    await runDemoD()
+    await runDemoD(health.contract)
   } catch (error) {
     reportFailure('D', error)
   }
