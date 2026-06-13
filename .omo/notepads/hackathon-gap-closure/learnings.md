@@ -15,7 +15,7 @@
 - Recoverable errors: amount_exceeds_mandate(422) → adapt item + new idempotencyKey
 - Non-recoverable: mandate_already_spent/revoked/expired, invalid_capability_token, mandate_not_found, policy_hash_mismatch, merchant_not_allowed, issuer_declined
 - RealClaw skill format: YAML frontmatter name/description/metadata.openclaw.requires.bins/install
-- FORBIDDEN name: "Byreal Agent Skill" → always "RealClaw-compatible Mantle Skill"
+- FORBIDDEN name: legacy Byreal skill label → always "RealClaw-compatible Mantle Skill"
 - Catalog: usb-c-hub $42 / mech-keyboard $75 / sticker $3
 
 ## [2026-06-13] Gap 2 autonomous recovery loop
@@ -38,3 +38,9 @@
 ## [2026-06-13] Gap 5 Demo D autonomous recovery
 - Demo D now creates its own $50 mandate, confirms it with the demo mock tx hash, rejects mech-keyboard at $75 with amount_exceeds_mandate, then adapts to usb-c-hub at $42 and verifies the mandate is Spent.
 - The demo scoreboard now tracks A/B/C/D independently so Demo D failures do not hide A/B/C results.
+
+## [2026-06-13] Gap 7 criteria mapping README
+- README now has a RealClaw Integration (Expansion Track) section before Limitations, with the official Mantle-compatible Skills path, `npx skills add https://github.com/MoerAI/xeno-pay`, and an honest invite-only beta note.
+- README Judging Criteria Mapping covers all 9 hackathon criteria with 기준, 우리의 답, and 증빙(커맨드/링크/파일).
+- `.omo/evidence/gap-6-live-tx-hashes.json` was not present during the update, so criteria row 9 points to gap-6 evidence as the placeholder.
+- Demo D is documented as the autonomous recovery story: $75 request rejected, mandate limit queried, $42 alternative selected, approved without human intervention.

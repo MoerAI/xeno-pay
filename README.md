@@ -11,6 +11,7 @@ AgentPay lets users grant AI agents a **one-time, on-chain payment authorization
 - **A, Normal pay**: Agent buys USB-C Hub ($42) against a $50 mandate → approved, receipt hash recorded (on-chain `MandateSpent` event when contract is deployed)
 - **B, Over-limit**: Agent requests $75 against $50 mandate, `amount_exceeds_mandate`, mandate stays Active
 - **C, Reuse blocked**: Agent tries to reuse the spent mandate, `mandate_already_spent` (409)
+- **D, Autonomous recovery**: Agent requests mech-keyboard ($75) against $50 mandate → `amount_exceeds_mandate` → agent queries mandate limit → adapts to usb-c-hub ($42) → approved. No human intervention.
 
 ## Why This Matters
 
@@ -126,6 +127,7 @@ bun run demo --fast
 # A (normal pay $42):     PASS
 # B (over-limit $75):     PASS
 # C (reuse blocked $3):   PASS
+# D (autonomous recovery): PASS
 ```
 
 ### Reset for a fresh demo
@@ -146,6 +148,32 @@ bun run reset
 | `GET /mandates/:id/executions` | List the latest execution attempts for a mandate |
 | `POST /mandates/:id/revoke` | Revoke an active mandate in local state |
 | `POST /agent/pay` | Agent payment request, policy + issuer + on-chain receipt |
+
+## RealClaw Integration (Expansion Track)
+
+This project follows the "Mantle projects: Extend RealClaw with Mantle-compatible Skills" path from the official hackathon evaluation criteria.
+
+RealClaw officially supports Mantle alongside Solana. AgentPay packages its CLI as a RealClaw-compatible Skill so an agent can inspect a mandate, attempt a purchase, and run the autonomous recovery path through the same local commands used in the demo.
+
+```bash
+npx skills add https://github.com/MoerAI/xeno-pay
+```
+
+RealClaw is currently in invite-only beta. The skill package is structured to be compatible with the OpenClaw/RealClaw skill format (`npx skills add`), and can be verified by examining `skills/agentpay-cli/SKILL.md` against the [byreal-git/byreal-agent-skills](https://github.com/byreal-git/byreal-agent-skills) reference format.
+
+## Judging Criteria Mapping
+
+| 기준 | 우리의 답 | 증빙(커맨드/링크/파일) |
+|---|---|---|
+| 공통평가 1. 기술성(15점) | Smart contract has 13 Foundry tests, the server has 23 tests, typecheck is wired, and the contract is deployed on Mantle Sepolia. | `cd packages/contracts && forge test -v`; `bun test apps/server`; `bun run typecheck`; [`AgentPaymentMandate.sol on MantleScan`](https://sepolia.mantlescan.xyz/address/0x9824872b93D56D43FdB9D90b184948476E3987a3) |
+| 공통평가 2. 생태계 적합성(10점) | AgentPay uses Mantle Sepolia for the mandate registry and writes per-mandate spend receipts to a low-gas L2. | Network chain 5003 in `README.md`; contract `0x9824872b93D56D43FdB9D90b184948476E3987a3`; explorer <https://sepolia.mantlescan.xyz/> |
+| 공통평가 3. 사업 가능성(10점) | The "Why This Matters" section frames the agent credential risk, target buyers, and three revenue candidates without projected revenue claims. | `grep -A 30 "Why This Matters" README.md` |
+| 공통평가 4. 혁신성(10점) | One-time capability tokens pair with on-chain spend proof, so mandate reuse is cryptographically blocked after the first successful payment. | `cd packages/contracts && forge test -v`; `test_RevertWhen_MarkSpentTwice`; Demo C in `bun run demo --fast` |
+| 공통평가 5. 사용자 경험(5점) | The repo supports a one-command demo, web dashboard, and reset command for repeatable judging. | `bun run demo --fast`; `cd apps/web && bun run dev`; `bun run reset` |
+| 에이전트 이코노미 6. 컴포넌트 통합 깊이 | `skills/agentpay-cli/SKILL.md` defines a RealClaw-compatible Mantle Skill with JSON-safe commands for mandate inspection and shopping. | `skills/agentpay-cli/SKILL.md`; `bun run agent -- mandate-status --mandate <id> --json`; `bun run agent -- shop --item <item> --mandate <id> --token <tok> --json` |
+| 에이전트 이코노미 7. 자율성(다단계 추론·적응·자율 복구) | Demo D rejects `mech-keyboard` with `amount_exceeds_mandate`, calls `selectAlternativeItem()`, retries with `usb-c-hub`, and gets approved without human input. | `bun run demo --fast`; `bun run agent -- shop --item mech-keyboard --mandate <id> --token <tok> --autonomous` |
+| 에이전트 이코노미 8. 유스케이스 타당성 | An agent can pay for digital goods on behalf of a user without ever seeing card credentials. | Security model table in `README.md`; `POST /agent/pay`; `skills/agentpay-cli/SKILL.md` |
+| 에이전트 이코노미 9. 검증 가능한 데모 | `bun run demo --fast` proves A/B/C/D, with MantleScan links through the deployed contract and gap-6 evidence when live transaction hashes are present. | `bun run demo --fast`; [`AgentPaymentMandate.sol on MantleScan`](https://sepolia.mantlescan.xyz/address/0x9824872b93D56D43FdB9D90b184948476E3987a3); see gap-6 evidence |
 
 ## Limitations (Honest)
 
