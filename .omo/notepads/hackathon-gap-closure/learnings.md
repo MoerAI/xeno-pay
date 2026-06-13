@@ -18,6 +18,13 @@
 - FORBIDDEN name: "Byreal Agent Skill" → always "RealClaw-compatible Mantle Skill"
 - Catalog: usb-c-hub $42 / mech-keyboard $75 / sticker $3
 
+## [2026-06-13] Gap 2 autonomous recovery loop
+- Agent autonomous mode lives behind `--autonomous`; default/non-autonomous shop output and exit code behavior stays on the legacy branch.
+- Pure recovery helpers exported from `apps/agent/src/shop.ts`: `selectStrategy`, `selectAlternativeItem`, `hasAttemptsRemaining`, plus reusable `attemptPayment` for POST `/agent/pay`.
+- Recovery rules implemented deterministically: `amount_exceeds_mandate` adapts to the highest-price catalog item within mandate budget using a new idempotency key; fetch/network throws retry the same idempotency key; all other shared `ErrorCode` values stop with recommended action.
+- Preflight uses `GET /mandates/:id`, requires `MandateStatus.Active`, and rejects locally expired mandates before any payment attempt.
+- Verification: `bun test apps/agent` and `bun run typecheck` pass; after starting the local server, `bun run demo --fast` passes Demo A/B/C.
+
 ## [2026-06-13] Gap 3 business viability README section
 - Added README Why This Matters section after What It Does for 사업 가능성 judging.
 - Covered problem, differentiator, target buyers, candidate revenue models, and Mantle fit without market size claims.

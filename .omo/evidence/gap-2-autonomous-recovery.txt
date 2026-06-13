@@ -1,0 +1,30 @@
+Gap 2: autonomous recovery loop evidence
+Date: 2026-06-13
+
+Changed files:
+- apps/agent/src/shop.ts
+- apps/agent/src/index.ts
+- apps/agent/src/shop.test.ts
+- .omo/notepads/hackathon-gap-closure/learnings.md
+- .omo/evidence/gap-2-autonomous-recovery.txt
+
+Implementation notes:
+- Added `--autonomous` and `--max-attempts` to the `shop` subcommand. Default max attempts is 3.
+- Extracted POST `/agent/pay` into exported `attemptPayment()`.
+- Exported deterministic pure helpers: `selectStrategy()`, `selectAlternativeItem()`, and `hasAttemptsRemaining()`.
+- Autonomous mode preflights `GET /mandates/:id`, checks active status and expiry, retries network throws with the same idempotency key, adapts `amount_exceeds_mandate` with a new item and new idempotency key, and stops on non-recoverable error codes.
+- Legacy non-autonomous approval/decline/error output and exit code paths are preserved behind the default branch.
+
+Verification:
+- lsp_diagnostics apps/agent/src/shop.ts: no diagnostics found
+- lsp_diagnostics apps/agent/src/index.ts: no diagnostics found
+- lsp_diagnostics apps/agent/src/shop.test.ts: no diagnostics found
+- bun test apps/agent: PASS, 13 tests across 1 file
+- bun run typecheck: PASS, @agentpay/shared, @agentpay/agent, @agentpay/server, @agentpay/web all exited 0
+- Manual CLI QA in tmux: `bun run agent -- shop --item usb-c-hub --mandate 123 --token test-token --dry-run` emitted request JSON and exited 0
+- Manual CLI QA in tmux: `bun run agent -- shop --mandate 123 --token test-token` reported `Missing --item` and exited 1
+- Manual CLI QA in tmux: `bun run agent --` printed updated usage including `[--autonomous] [--max-attempts <n>]` and exited 1
+- bun run demo --fast: PASS after starting local server in tmux, Demo A/B/C all PASS
+
+Regression check:
+- First `bun run demo --fast` attempt found no service listening at http://localhost:4242/health. Started `apps/server` with `bun run start`, then reran successfully.

@@ -22,10 +22,14 @@ if (command === 'shop') {
   const mandateStr = getArg('--mandate')
   const token = getArg('--token')
   const dryRun = hasFlag('--dry-run')
+  const autonomous = hasFlag('--autonomous')
+  const maxAttemptsStr = getArg('--max-attempts')
+  const maxAttempts = maxAttemptsStr ? parseInt(maxAttemptsStr) : 3
 
   if (!item) { console.error('Missing --item'); process.exit(1) }
   if (!mandateStr) { console.error('Missing --mandate'); process.exit(1) }
   if (!token) { console.error('Missing --token'); process.exit(1) }
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) { console.error('Invalid --max-attempts'); process.exit(1) }
 
   await shopCommand({
     item,
@@ -34,9 +38,11 @@ if (command === 'shop') {
     dryRun,
     apiUrl: API_URL,
     agentId: AGENT_ID,
+    autonomous,
+    maxAttempts,
   })
 } else {
-  console.log('Usage: bun run agent -- shop --item <key> --mandate <id> --token <token> [--dry-run]')
+  console.log('Usage: bun run agent -- shop --item <key> --mandate <id> --token <token> [--dry-run] [--autonomous] [--max-attempts <n>]')
   console.log('Items:', 'usb-c-hub ($42), mech-keyboard ($75), sticker ($3)')
   process.exit(1)
 }
