@@ -1,0 +1,31 @@
+$ bun run scripts/demo.ts --fast
+Checking server health at http://localhost:4242/health
+Demo A: creating $50 mandate
+Demo A: confirming mandate #6
+Demo A: buying usb-c-hub for $42
+Demo A: PASS — approved, receipt: 0xa68e735c73e11b2897224695fd522364bd4eaeb7786a6f0ee0985f8ec5d87344, tx: 0x0000000000000000000000000000000000000000000000000000000000000000
+Demo B: creating $50 mandate
+Demo B: confirming mandate #7
+Demo B: buying mech-keyboard for $75
+Demo B: verifying mandate #7 remains Active
+Demo B: PASS — amount_exceeds_mandate, mandate still Active
+Demo C: reusing Demo A spent mandate for sticker
+Demo C: PASS — mandate_already_spent
+Demo D: creating $50 mandate
+Demo D: confirming mandate #8
+Demo D: attempt 1 buying mech-keyboard for $75
+Demo D: attempt 1 rejected — item=mech-keyboard, code=amount_exceeds_mandate
+Demo D: attempt 2 adapting to usb-c-hub for $42
+Demo D: attempt 2 approved — item=usb-c-hub, receipt: 0xd82de6323dbaf5bdbde0bb571995a9e49601fa201d86bdb142dde9cea9404340, tx: 0x0000000000000000000000000000000000000000000000000000000000000000
+Demo D: verifying mandate #8 is Spent
+Demo D: PASS — recovered from amount_exceeds_mandate and approved usb-c-hub
+========================================
+AGENTPAY DEMO RESULTS
+========================================
+A: PASS  B: PASS  C: PASS  D: PASS
+A (normal pay $42):     PASS
+B (over-limit $75):     PASS
+C (reuse blocked $3):   PASS
+D (recovery $75->$42):  PASS
+========================================
+All demos passed! ✓

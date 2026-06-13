@@ -29,3 +29,6 @@
 - Added README Why This Matters section after What It Does for 사업 가능성 judging.
 - Covered problem, differentiator, target buyers, candidate revenue models, and Mantle fit without market size claims.
 - Kept Limitations (Honest) unchanged and avoided production-ready claims.
+## [2026-06-13] Gap 5 Demo D autonomous recovery
+- Demo D now creates its own $50 mandate, confirms it with the demo mock tx hash, rejects mech-keyboard at $75 with amount_exceeds_mandate, then adapts to usb-c-hub at $42 and verifies the mandate is Spent.
+- The demo scoreboard now tracks A/B/C/D independently so Demo D failures do not hide A/B/C results.
