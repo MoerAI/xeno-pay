@@ -12,6 +12,18 @@ AgentPay lets users grant AI agents a **one-time, on-chain payment authorization
 - **B, Over-limit**: Agent requests $75 against $50 mandate, `amount_exceeds_mandate`, mandate stays Active
 - **C, Reuse blocked**: Agent tries to reuse the spent mandate, `mandate_already_spent` (409)
 
+## Why This Matters
+
+AI agent commerce usually means giving an agent reusable card credentials or a broad account session. If the agent is compromised through prompt injection, logs, or token leakage, the attacker can expose the full payment method and keep spending until the card is blocked.
+
+AgentPay changes the failure mode. The user signs one on-chain mandate for one payment, with a merchant and amount policy. The agent only receives a capability token, so compromise is capped to that mandate limit and that single execution.
+
+The first buyers are agent platforms that need delegated checkout, RealClaw-class commerce agents, subscription or procurement automation teams, and B2B agent treasury workflows that need auditable spend controls.
+
+Revenue candidates are a mandate issuance fee, a small payment spread, or issuer interchange share where card program rules allow it. These are candidate models only, not projected revenue claims.
+
+Mantle matters because low gas makes per-mandate receipts practical. Even small agent payments can afford an on-chain spend record without turning the chain write into the largest cost in the flow.
+
 ## Architecture
 
 ```text
