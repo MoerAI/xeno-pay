@@ -68,7 +68,15 @@ UPDATE payment_executions
 SET status = 'needs_review'
 WHERE status IN ('pending', 'approved')
   AND id NOT IN (
-    SELECT MAX(id) FROM payment_executions
+    SELECT COALESCE(
+      (SELECT id FROM payment_executions pe2
+       WHERE pe2.mandate_id = payment_executions.mandate_id AND pe2.status = 'approved'
+       ORDER BY pe2.id DESC LIMIT 1),
+      (SELECT id FROM payment_executions pe3
+       WHERE pe3.mandate_id = payment_executions.mandate_id AND pe3.status = 'pending'
+       ORDER BY pe3.id DESC LIMIT 1)
+    )
+    FROM payment_executions
     WHERE status IN ('pending', 'approved')
     GROUP BY mandate_id
   );

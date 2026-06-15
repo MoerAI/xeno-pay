@@ -310,7 +310,15 @@ describe('POST /agent/pay', () => {
         SET status = 'needs_review'
         WHERE status IN ('pending', 'approved')
           AND id NOT IN (
-            SELECT MAX(id) FROM payment_executions
+            SELECT COALESCE(
+              (SELECT id FROM payment_executions pe2
+               WHERE pe2.mandate_id = payment_executions.mandate_id AND pe2.status = 'approved'
+               ORDER BY pe2.id DESC LIMIT 1),
+              (SELECT id FROM payment_executions pe3
+               WHERE pe3.mandate_id = payment_executions.mandate_id AND pe3.status = 'pending'
+               ORDER BY pe3.id DESC LIMIT 1)
+            )
+            FROM payment_executions
             WHERE status IN ('pending', 'approved')
             GROUP BY mandate_id
           );
@@ -321,6 +329,43 @@ describe('POST /agent/pay', () => {
 
     const activeCount = legacyDb.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM payment_executions WHERE status IN ('pending','approved')").get()!.count;
     expect(activeCount).toBe(1);
+    legacyDb.close();
+  });
+
+  it('preserves an approved execution when deduplicating legacy active rows', () => {
+    const legacyDb = new Database(':memory:');
+    const schemaWithoutIndex = appSchema.replace(/CREATE UNIQUE INDEX[\s\S]*?;/, '');
+    for (const stmt of schemaWithoutIndex.split(';').map((s) => s.trim()).filter(Boolean)) {
+      legacyDb.query(stmt).run();
+    }
+    legacyDb.query("INSERT INTO mandates (user_address, agent_id, policy_hash, payment_ref_hash, max_amount_cents, expires_at, status, nonce) VALUES ('0xabc', 'agent1', 'ph', 'prh', 5000, 9999999999, 'active', 'nonce-approved-test')").run();
+    const mandateId = (legacyDb.query<{ id: number }, []>('SELECT id FROM mandates').get())!.id;
+    legacyDb.query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, status, idempotency_key) VALUES (?, 'mock', 100, 'USD', 'approved', 'idem-approved')").run(mandateId);
+    legacyDb.query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, status, idempotency_key) VALUES (?, 'mock', 100, 'USD', 'pending', 'idem-newer-pending')").run(mandateId);
+
+    legacyDb.exec(`
+      UPDATE payment_executions
+      SET status = 'needs_review'
+      WHERE status IN ('pending', 'approved')
+        AND id NOT IN (
+          SELECT COALESCE(
+            (SELECT id FROM payment_executions pe2
+             WHERE pe2.mandate_id = payment_executions.mandate_id AND pe2.status = 'approved'
+             ORDER BY pe2.id DESC LIMIT 1),
+            (SELECT id FROM payment_executions pe3
+             WHERE pe3.mandate_id = payment_executions.mandate_id AND pe3.status = 'pending'
+             ORDER BY pe3.id DESC LIMIT 1)
+          )
+          FROM payment_executions
+          WHERE status IN ('pending', 'approved')
+          GROUP BY mandate_id
+        );
+      CREATE UNIQUE INDEX IF NOT EXISTS payment_executions_one_active_per_mandate
+      ON payment_executions(mandate_id) WHERE status IN ('pending','approved');
+    `);
+
+    const surviving = legacyDb.query<{ status: string }, []>("SELECT status FROM payment_executions WHERE status IN ('pending','approved')").get();
+    expect(surviving?.status).toBe('approved');
     legacyDb.close();
   });
 

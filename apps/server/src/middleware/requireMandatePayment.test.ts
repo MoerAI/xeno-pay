@@ -122,7 +122,7 @@ describe('requireMandatePayment', () => {
   it('settles a valid authorization and attaches a receipt header', async () => {
     const mandate = await createActiveMandate();
 
-    const response = await getProtectedResource(buildAuthorization(mandate, { amountCents: 1_000_000, idempotencyKey: 'idem-approved' }));
+    const response = await getProtectedResource(buildAuthorization(mandate, { idempotencyKey: 'idem-approved' }));
     const body = (await response.json()) as { ok: boolean };
     const receipt = decodeReceipt(requiredHeader(response, 'Mandate-Payment-Receipt'));
 
@@ -234,6 +234,30 @@ describe('requireMandatePayment', () => {
     expect(handlerRan).toBe(false);
     expect(response.headers.get('Mandate-Payment-Receipt')).toBeNull();
     expect(countPaymentExecutions('pending')).toBe(1);
+  });
+
+  it('rejects an authorization whose amountCents does not match the offer', async () => {
+    const mandate = await createActiveMandate();
+
+    const response = await getProtectedResource(buildAuthorization(mandate, { amountCents: 9999, idempotencyKey: 'idem-wrong-amount' }));
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(402);
+    expect(body.error.code).toBe('issuer_declined');
+    expect(response.headers.get('Mandate-Payment-Required')).toBeTruthy();
+    expect(countPaymentExecutions('approved')).toBe(0);
+  });
+
+  it('rejects an authorization whose merchant domain does not match the offer', async () => {
+    const mandate = await createActiveMandate();
+
+    const response = await getProtectedResource(buildAuthorization(mandate, { merchant: { domain: 'evil.example.com', name: 'Evil', category: 'digital_goods' }, idempotencyKey: 'idem-wrong-merchant' }));
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(402);
+    expect(body.error.code).toBe('issuer_declined');
+    expect(response.headers.get('Mandate-Payment-Required')).toBeTruthy();
+    expect(countPaymentExecutions('approved')).toBe(0);
   });
 
   it('does not run the protected handler when the capability token is invalid', async () => {

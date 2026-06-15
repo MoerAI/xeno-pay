@@ -20,7 +20,12 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
     }
 
     const authorization = decodeAuthorization(authorizationHeader);
-    if (!authorization || authorization.offerId !== offer.offerId) {
+    if (
+      !authorization ||
+      authorization.offerId !== offer.offerId ||
+      authorization.amountCents !== offer.amountCents ||
+      authorization.merchant.domain !== offer.merchant.domain
+    ) {
       return challengeResponse(c, offer);
     }
 
