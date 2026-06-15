@@ -163,6 +163,20 @@ describe('POST /agent/pay', () => {
     expect(countRows('issuer_cards')).toBe(0);
   });
 
+  it('records a rejected execution row for a policy failure so the trace shows it', async () => {
+    const mandate = await createActiveMandate({ maxAmountCents: 5000 });
+
+    const response = await postPay(buildPayRequest(mandate, { amountCents: 7500, idempotencyKey: 'idem-overlimit' }));
+    expect(response.status).toBe(422);
+
+    const row = database
+      .query<{ status: string; error_code: string | null }, [number]>('SELECT status, error_code FROM payment_executions WHERE mandate_id = ?')
+      .get(mandate.mandateId);
+
+    expect(row?.status).toBe('rejected');
+    expect(row?.error_code).toBe('amount_exceeds_mandate');
+  });
+
   it('blocks reuse of a spent mandate with a new idempotency key', async () => {
     const mandate = await createActiveMandate();
     const approvedResponse = await postPay(buildPayRequest(mandate, { idempotencyKey: 'idem-approved' }));

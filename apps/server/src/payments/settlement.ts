@@ -94,18 +94,11 @@ export async function reservePayment(database: Database, issuer: IssuerAdapter, 
     return errorSettleResult('mandate_not_found', 'Mandate not found', 404);
   }
 
-  const decision = evaluate(mandate, null, body);
-  if (!decision.allow) {
-    return errorSettleResult(decision.code, messageForError(decision.code), statusForError(decision.code));
-  }
-
-  const paymentMethod = getPaymentMethod(database, mandate.user_address);
-  if (!paymentMethod) {
-    return declinedSettleResult('issuer_declined', 'Issuer declined payment');
-  }
-
+  // Insert the pending row BEFORE evaluating policy so that policy failures
+  // produce a rejected execution record visible in /mandates/:id/executions.
+  let executionId: number;
   try {
-    return { outcome: 'reserved', executionId: insertPendingExecution(database, body) };
+    executionId = insertPendingExecution(database, body);
   } catch (error) {
     if (error instanceof ApprovedExecutionRaceError) {
       return { outcome: 'approved', httpStatus: 200, body: await approvedResponseFromExecution(issuer, error.execution), replayed: true };
@@ -115,6 +108,20 @@ export async function reservePayment(database: Database, issuer: IssuerAdapter, 
     }
     throw error;
   }
+
+  const decision = evaluate(mandate, null, body);
+  if (!decision.allow) {
+    rejectExecution(database, executionId, decision.code);
+    return errorSettleResult(decision.code, messageForError(decision.code), statusForError(decision.code));
+  }
+
+  const paymentMethod = getPaymentMethod(database, mandate.user_address);
+  if (!paymentMethod) {
+    rejectExecution(database, executionId, 'issuer_declined');
+    return declinedSettleResult('issuer_declined', 'Issuer declined payment');
+  }
+
+  return { outcome: 'reserved', executionId };
 }
 
 export async function captureReservedPayment(database: Database, issuer: IssuerAdapter, body: AgentPayRequest, executionId: number): Promise<SettleResult> {
