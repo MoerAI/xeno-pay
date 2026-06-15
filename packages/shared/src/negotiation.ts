@@ -33,11 +33,20 @@ export type PaymentReceipt = {
   amountCents: number;
 };
 
-const encodeJson = (value: unknown): string => btoa(JSON.stringify(value));
+const encodeJson = (value: unknown): string => {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = '';
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+};
 
 const decodeJson = (value: string): unknown | null => {
   try {
-    return JSON.parse(atob(value));
+    const binary = atob(value);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

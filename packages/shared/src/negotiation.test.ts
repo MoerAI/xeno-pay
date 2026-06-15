@@ -61,6 +61,43 @@ describe('payment negotiation codecs', () => {
     expect(decodeReceipt(encodeReceipt(receipt))).toEqual(receipt);
   });
 
+  test('round-trips challenges with non-Latin-1 (Unicode) offer text', () => {
+    const challenge: PaymentChallenge = {
+      version: 1,
+      resource: 'https://agentpay.example/checkout/k1',
+      accepts: [
+        {
+          offerId: 'offer_k1',
+          amountCents: 2500,
+          currency: 'USD',
+          merchant: { domain: 'agentpay-demo', name: '한국상점', category: '전자제품' },
+          description: '프리미엄 데이터 ☕ café',
+          resource: 'https://agentpay.example/checkout/k1',
+        },
+      ],
+      reason: '결제 승인이 필요합니다',
+    };
+
+    expect(() => encodeChallenge(challenge)).not.toThrow();
+    expect(decodeChallenge(encodeChallenge(challenge))).toEqual(challenge);
+  });
+
+  test('round-trips authorizations with non-Latin-1 (Unicode) merchant name', () => {
+    const authorization: PaymentAuthorization = {
+      version: 1,
+      offerId: 'offer_k1',
+      mandateId: 7,
+      capabilityToken: 'capability-token-123',
+      amountCents: 2500,
+      merchant: { domain: 'agentpay-demo', name: '한국상점 ☕', category: '전자제품' },
+      cartHash: '0xabc123',
+      idempotencyKey: 'idem_123',
+    };
+
+    expect(() => encodeAuthorization(authorization)).not.toThrow();
+    expect(decodeAuthorization(encodeAuthorization(authorization))).toEqual(authorization);
+  });
+
   test('returns null for malformed challenge input', () => {
     expect(() => decodeChallenge('not-base64-@@@')).not.toThrow();
     expect(decodeChallenge('not-base64-@@@')).toBeNull();
