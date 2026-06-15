@@ -5,7 +5,7 @@ import { decodeAuthorization, encodeChallenge, encodeReceipt } from '@agentpay/s
 import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { getIssuer } from '../issuer/index.ts';
-import { getMandateAgentId, settlePayment } from '../payments/settlement.ts';
+import { getMandateAgentId, preflightPaymentPolicy, settlePayment } from '../payments/settlement.ts';
 
 const challengeReason = 'payment required';
 const challengeBody: ErrorBody = { error: { code: 'issuer_declined', message: 'Payment required' } };
@@ -24,7 +24,6 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
       return challengeResponse(c, offer);
     }
 
-    const issuer = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY);
     const mandateAgentId = getMandateAgentId(database, authorization.mandateId);
     const body: AgentPayRequest = {
       mandateId: authorization.mandateId,
@@ -38,12 +37,26 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
       idempotencyKey: authorization.idempotencyKey,
     };
 
+    const preflight = preflightPaymentPolicy(database, body);
+    if (!preflight.allow) {
+      return failureResponse(c, offer, preflight.body, preflight.httpStatus);
+    }
+
+    await next();
+
+    if (c.res.status >= 400) {
+      return undefined;
+    }
+
+    const issuer = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY);
     const result = await settlePayment(database, issuer, body);
+
     if (result.outcome === 'approved') {
       if (result.replayed) {
-        return c.json(replayedBody, 409);
+        c.res = c.json(replayedBody, 409);
+        return undefined;
       }
-      c.header(
+      c.res.headers.set(
         'Mandate-Payment-Receipt',
         encodeReceipt({
           version: 1,
@@ -53,17 +66,21 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
           amountCents: offer.amountCents,
         }),
       );
-      await next();
       return undefined;
     }
 
-    if (terminalErrorStatuses.has(result.httpStatus)) {
-      return c.json(result.body, result.httpStatus);
-    }
-
-    c.header('Mandate-Payment-Required', encodePaymentChallenge(offer));
-    return c.json(result.body, 402);
+    c.res = failureResponse(c, offer, result.body, result.httpStatus);
+    return undefined;
   };
+}
+
+function failureResponse(c: Context, offer: MandateOffer, body: ErrorBody, httpStatus: 401 | 402 | 404 | 409 | 410 | 422): Response {
+  if (terminalErrorStatuses.has(httpStatus)) {
+    return c.json(body, httpStatus);
+  }
+  const response = c.json(body, 402);
+  response.headers.set('Mandate-Payment-Required', encodePaymentChallenge(offer));
+  return response;
 }
 
 function challengeResponse(c: Context, offer: MandateOffer): Response {

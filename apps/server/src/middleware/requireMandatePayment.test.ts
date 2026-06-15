@@ -153,6 +153,51 @@ describe('requireMandatePayment', () => {
     expect(challenge?.accepts[0]?.offerId).toBe(offer.offerId);
   });
 
+  it('does not spend the mandate or attach a receipt when the protected handler fails', async () => {
+    app.get('/test-handler-error', requireMandatePayment(offer, database), (c) => c.json({ error: 'boom' }, 500));
+    const mandate = await createActiveMandate();
+
+    const response = await app.request('/test-handler-error', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-handler-error' })) },
+    });
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get('Mandate-Payment-Receipt')).toBeNull();
+
+    const row = database.query<{ status: string }, [number]>('SELECT status FROM mandates WHERE id = ?').get(mandate.mandateId);
+    expect(row?.status).toBe('active');
+  });
+
+  it('does not run the protected handler when the capability token is invalid', async () => {
+    let handlerRan = false;
+    app.get('/test-guarded', requireMandatePayment(offer, database), (c) => {
+      handlerRan = true;
+      return c.json({ ok: true });
+    });
+    const mandate = await createActiveMandate();
+
+    const response = await app.request('/test-guarded', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { capabilityToken: `${'ab'.repeat(32)}`, idempotencyKey: 'idem-bad-token' })) },
+    });
+
+    expect(handlerRan).toBe(false);
+    expect(response.status).toBe(402);
+  });
+
+  it('does not deliver the protected body when settlement fails after the handler succeeds', async () => {
+    app.get('/test-late-decline', requireMandatePayment(offer, database), (c) => c.json({ secret: 'protected-data' }));
+    const mandate = await createActiveMandate();
+    database.query('DELETE FROM payment_methods').run();
+
+    const response = await app.request('/test-late-decline', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-late-decline' })) },
+    });
+    const text = await response.text();
+
+    expect(response.status).toBe(402);
+    expect(text).not.toContain('protected-data');
+  });
+
   async function createActiveMandate(): Promise<CreatedMandate> {
     const createResponse = await app.request('/mandates', {
       method: 'POST',

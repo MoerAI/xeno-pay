@@ -194,6 +194,22 @@ export function getMandateAgentId(database: Database, mandateId: number): string
   return database.query<{ agent_id: string }, [number]>('SELECT agent_id FROM mandates WHERE id = ?').get(mandateId)?.agent_id ?? null;
 }
 
+export type PaymentPolicyPreflight = { allow: true } | { allow: false; httpStatus: 401 | 404 | 409 | 410 | 422; body: ErrorBody };
+
+export function preflightPaymentPolicy(database: Database, body: AgentPayRequest): PaymentPolicyPreflight {
+  const mandate = getMandate(database, body.mandateId);
+  if (!mandate) {
+    return { allow: false, httpStatus: 404, body: errorBody('mandate_not_found', 'Mandate not found') };
+  }
+
+  const decision = evaluate(mandate, null, body);
+  if (!decision.allow) {
+    return { allow: false, httpStatus: statusForError(decision.code), body: errorBody(decision.code, messageForError(decision.code)) };
+  }
+
+  return { allow: true };
+}
+
 function getPaymentMethod(database: Database, userAddress: string): PaymentMethodRow | null {
   return (
     database
