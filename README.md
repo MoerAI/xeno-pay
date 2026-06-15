@@ -149,6 +149,42 @@ bun run reset
 | `POST /mandates/:id/revoke` | Revoke an active mandate in local state |
 | `POST /agent/pay` | Agent payment request, policy + issuer + on-chain receipt |
 
+## Pay-Per-Request (402 Negotiation)
+
+AgentPay supports HTTP-native payment gating through the **Mandate Payment Negotiation (MPN)** protocol. Any server resource can be gated so that agents must present a valid mandate authorization before receiving a response.
+
+### Flow
+
+1. **Agent requests a resource**, `GET /paid/quote` with no auth header
+2. **Server responds `402 Payment Required`**, includes `Mandate-Payment-Required` header, a base64 JSON challenge with offer details
+3. **Agent decodes the challenge**, builds a `Mandate-Payment-Authorization` header with mandate ID and capability token, then retries
+4. **Server settles through the existing mandate path**, policy to issuer to on-chain `markSpent`, then responds `200` with `Mandate-Payment-Receipt` header
+5. **Reuse is blocked**, a second request with the same mandate returns `409 mandate_already_spent`
+
+### Headers
+
+| Header | Direction | Description |
+|---|---|---|
+| `Mandate-Payment-Required` | Server to Agent | Base64 challenge: offer ID, amount, merchant, resource |
+| `Mandate-Payment-Authorization` | Agent to Server | Base64 authorization: mandate ID, capability token, cart hash |
+| `Mandate-Payment-Receipt` | Server to Agent | Base64 receipt: receipt hash, Mantle tx hash, amount |
+
+### Demo Resource
+
+```text
+GET /paid/quote
+```
+
+Returns `{ quote: { item: "premium-data", priceCents: 2500 }, generatedAt: <timestamp> }` once authorized. Costs $25.00 against the active mandate.
+
+### Agent CLI
+
+```bash
+bun run agent -- fetch-paid --resource /paid/quote --mandate <id> --token <tok> [--json]
+```
+
+The CLI handles the 402 round trip transparently: decodes the challenge, sends the authorization, and prints the settled receipt. Exit codes: `0` settled, `2` mandate terminal (spent/revoked/expired), `1` network error.
+
 ## RealClaw Integration (Expansion Track)
 
 This project follows the "Mantle projects: Extend RealClaw with Mantle-compatible Skills" path from the official hackathon evaluation criteria.
