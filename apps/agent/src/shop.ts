@@ -284,6 +284,10 @@ export async function fetchPaid(opts: FetchPaidOptions): Promise<void> {
     exitFetchPaidError('invalid_challenge', 'Missing or invalid payment challenge', opts.json, 1)
   }
 
+  if (offer.resource !== opts.resource) {
+    exitFetchPaidError('resource_mismatch', `Challenge offer resource ${offer.resource} does not match requested ${opts.resource}`, opts.json, 1)
+  }
+
   const authorization: PaymentAuthorization = {
     version: 1,
     offerId: offer.offerId,

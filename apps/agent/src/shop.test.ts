@@ -196,4 +196,26 @@ describe('fetchPaid', () => {
     })
     expect(result.stderr).toContain('Fetch paid failed: mandate_already_spent - Mandate already spent')
   })
+
+  test('exits without authorizing when the challenge offer resource does not match the requested resource', async () => {
+    const calls: { url: string; init?: RequestInit }[] = []
+    const mismatched: PaymentChallenge = {
+      version: 1,
+      resource: '/paid/other',
+      accepts: [{ offerId: 'offer_other', amountCents: 2500, currency: 'USD', merchant, description: 'Other resource', resource: '/paid/other' }],
+      reason: 'Payment authorization required',
+    }
+
+    const result = await runFetchPaid((async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      if (calls.length === 1) {
+        return new Response(null, { status: 402, headers: { 'Mandate-Payment-Required': encodeChallenge(mismatched) } })
+      }
+      return new Response(null, { status: 200, headers: { 'Mandate-Payment-Receipt': encodeReceipt(makeReceipt()) } })
+    }) as typeof fetch)
+
+    expect(result.exitCode).toBe(1)
+    expect(JSON.parse(result.stdout).code).toBe('resource_mismatch')
+    expect(calls).toHaveLength(1)
+  })
 })
