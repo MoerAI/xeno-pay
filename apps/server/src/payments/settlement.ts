@@ -132,6 +132,12 @@ export async function captureReservedPayment(database: Database, issuer: IssuerA
       return errorSettleResult('mandate_not_found', 'Mandate not found', 404);
     }
 
+    const postHandlerDecision = evaluate(mandate, null, body);
+    if (!postHandlerDecision.allow) {
+      rejectExecution(database, executionId, postHandlerDecision.code);
+      return errorSettleResult(postHandlerDecision.code, messageForError(postHandlerDecision.code), statusForError(postHandlerDecision.code));
+    }
+
     const paymentMethod = getPaymentMethod(database, mandate.user_address);
     if (!paymentMethod) {
       rejectExecution(database, executionId, 'issuer_declined');

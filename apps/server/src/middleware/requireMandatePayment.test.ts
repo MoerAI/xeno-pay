@@ -252,6 +252,26 @@ describe('requireMandatePayment', () => {
     expect(response.status).toBe(402);
   });
 
+  it('does not capture payment when mandate is revoked during handler execution', async () => {
+    let revokeTargetId = 0;
+    app.get('/test-revoke-during-handler', requireMandatePayment(offer, database), (c) => {
+      database.query("UPDATE mandates SET status = 'revoked', updated_at = unixepoch() WHERE id = ?").run(revokeTargetId);
+      return c.json({ ok: true });
+    });
+    const mandate = await createActiveMandate();
+    revokeTargetId = mandate.mandateId;
+
+    const response = await app.request('/test-revoke-during-handler', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-revoke-during-handler' })) },
+    });
+    const text = await response.text();
+
+    expect(response.status).not.toBe(200);
+    expect(text).not.toContain('"ok":true');
+    expect(getMandateStatus(mandate.mandateId)).toBe('revoked');
+    expect(countPaymentExecutions('approved')).toBe(0);
+  });
+
   it('does not deliver the protected body when settlement fails after the handler succeeds', async () => {
     app.get('/test-late-decline', requireMandatePayment(offer, database), (c) => c.json({ secret: 'protected-data' }));
     const mandate = await createActiveMandate();
