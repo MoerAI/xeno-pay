@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { MandateStatus, type ErrorBody, type MandateView } from '@agentpay/shared'
-import { shopCommand } from './shop.ts'
+import { fetchPaid, shopCommand } from './shop.ts'
 
 const args = process.argv.slice(2)
 const command = args[0]
@@ -39,6 +39,7 @@ function usage(): string {
     'Usage:',
     '  bun run agent -- shop --item <key> --mandate <id> --token <token> [--dry-run] [--autonomous] [--max-attempts <n>] [--json]',
     '  bun run agent -- mandate-status --mandate <id> [--json]',
+    '  bun run agent -- fetch-paid --resource <path> --mandate <id> --token <token> [--json]',
     'Items: usb-c-hub ($42), mech-keyboard ($75), sticker ($3)',
   ].join('\n')
 }
@@ -135,6 +136,24 @@ if (command === 'shop') {
   if (!Number.isInteger(mandate) || mandate < 1) fail('Invalid --mandate')
 
   await mandateStatusCommand(mandate)
+} else if (command === 'fetch-paid') {
+  const resource = getArg('--resource') ?? '/paid/quote'
+  const mandateIdStr = getArg('--mandate')
+  const capabilityToken = getArg('--token')
+  const isJson = hasFlag('--json')
+
+  if (!mandateIdStr || !capabilityToken) {
+    console.error('Usage: fetch-paid --resource <path> --mandate <id> --token <tok> [--json]')
+    process.exit(1)
+  }
+
+  const mandateId = parseInt(mandateIdStr, 10)
+  if (isNaN(mandateId)) {
+    console.error('--mandate must be a number')
+    process.exit(1)
+  }
+
+  await fetchPaid({ apiUrl: API_URL, resource, mandateId, capabilityToken, json: isJson })
 } else {
   fail(command ? `Unknown command: ${command}` : 'Missing command')
 }

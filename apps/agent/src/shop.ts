@@ -1,5 +1,17 @@
 import { keccak256, toBytes } from 'viem'
-import { MandateStatus, type AgentPayRequest, type AgentPayResponse, type ErrorBody, type ErrorCode, type MandateView } from '@agentpay/shared'
+import {
+  decodeChallenge,
+  decodeReceipt,
+  encodeAuthorization,
+  MandateStatus,
+  type AgentPayRequest,
+  type AgentPayResponse,
+  type ErrorBody,
+  type ErrorCode,
+  type MandateView,
+  type PaymentAuthorization,
+  type PaymentReceipt,
+} from '@agentpay/shared'
 import { CATALOG, DEMO_MERCHANT, type CatalogItem } from './catalog.ts'
 
 type RecoveryStrategy = 'adapt' | 'retry' | 'stop'
@@ -16,6 +28,14 @@ interface ShopOptions {
   json?: boolean
 }
 
+interface FetchPaidOptions {
+  apiUrl: string
+  resource: string
+  mandateId: number
+  capabilityToken: string
+  json: boolean
+}
+
 interface JsonPaymentApprovedOutput extends AgentPayResponse {
   status: 'approved'
   attempts?: number
@@ -26,6 +46,26 @@ interface JsonPaymentErrorOutput {
     code: string
     message: string
   }
+}
+
+interface JsonFetchPaidSettledOutput {
+  status: 'settled'
+  receiptHash: `0x${string}`
+  mantleTxHash: `0x${string}`
+  amountCents: number
+  resource: string
+}
+
+interface JsonFetchPaidErrorOutput {
+  status: 'error'
+  code: string
+  message: string
+}
+
+interface FetchPaidCartHashInput {
+  item: string
+  mandateId: number
+  merchant: { domain: string; name: string; category: string }
 }
 
 interface JsonResponse<T> {
@@ -53,8 +93,12 @@ function generateIdempotencyKey(): string {
   return crypto.randomUUID()
 }
 
-function computeCartHash(item: string, amountCents: number): `0x${string}` {
-  const canonical = JSON.stringify({ item, amountCents, merchant: DEMO_MERCHANT.domain })
+function computeCartHash(item: string, amountCents: number): `0x${string}`
+function computeCartHash(input: FetchPaidCartHashInput): `0x${string}`
+function computeCartHash(itemOrInput: string | FetchPaidCartHashInput, amountCents?: number): `0x${string}` {
+  const canonical = typeof itemOrInput === 'string'
+    ? JSON.stringify({ item: itemOrInput, amountCents, merchant: DEMO_MERCHANT.domain })
+    : JSON.stringify({ item: itemOrInput.item, mandateId: itemOrInput.mandateId, merchant: itemOrInput.merchant })
   return keccak256(toBytes(canonical))
 }
 
@@ -126,7 +170,7 @@ function mandateStatusName(status: MandateStatus): string {
   return MandateStatus[status] ?? `unknown(${status})`
 }
 
-function writeJsonOutput(data: JsonPaymentApprovedOutput | JsonPaymentErrorOutput | AgentPayRequest): void {
+function writeJsonOutput(data: JsonPaymentApprovedOutput | JsonPaymentErrorOutput | AgentPayRequest | JsonFetchPaidSettledOutput | JsonFetchPaidErrorOutput): void {
   console.log(JSON.stringify(data))
 }
 
@@ -142,6 +186,138 @@ function writePaymentApproval(data: AgentPayResponse, attempts?: number): void {
 
 function writePaymentError(code: string, message: string): void {
   writeJsonOutput({ error: { code, message } })
+}
+
+function writeFetchPaidSettled(receipt: PaymentReceipt, resource: string, json: boolean): void {
+  const output: JsonFetchPaidSettledOutput = {
+    status: 'settled',
+    receiptHash: receipt.receiptHash,
+    mantleTxHash: receipt.mantleTxHash,
+    amountCents: receipt.amountCents,
+    resource,
+  }
+
+  if (json) {
+    writeJsonOutput(output)
+    return
+  }
+
+  console.log(`\n\x1b[32mFETCH PAID SETTLED\x1b[0m`)
+  console.log(`----------------------------------------`)
+  console.log(`Resource: ${resource}`)
+  console.log(`Amount: $${(receipt.amountCents / 100).toFixed(2)}`)
+  console.log(`Receipt: ${receipt.receiptHash}`)
+  console.log(`Mantle TX: ${receipt.mantleTxHash}`)
+  console.log(`Explorer: https://sepolia.mantlescan.xyz/tx/${receipt.mantleTxHash}`)
+}
+
+function writeFetchPaidError(code: string, message: string, json: boolean): void {
+  if (json) {
+    console.error(`Fetch paid failed: ${code} - ${message}`)
+    writeJsonOutput({ status: 'error', code, message })
+    return
+  }
+
+  console.log(`\n\x1b[31mFETCH PAID FAILED\x1b[0m`)
+  console.log(`----------------------------------------`)
+  console.log(`Code: ${code}`)
+  console.log(`Reason: ${message}`)
+}
+
+function exitFetchPaidError(code: string, message: string, json: boolean, exitCode: 1 | 2): never {
+  writeFetchPaidError(code, message, json)
+  process.exit(exitCode)
+}
+
+function isTerminalFetchPaidError(code: string): boolean {
+  return code === 'mandate_already_spent' || code === 'mandate_revoked' || code === 'mandate_expired'
+}
+
+async function readFetchPaidError(response: Response, fallbackCode: string, fallbackMessage: string): Promise<{ code: string; message: string }> {
+  try {
+    const body = (await response.json()) as Partial<ErrorBody>
+    return {
+      code: body.error?.code ?? fallbackCode,
+      message: body.error?.message ?? fallbackMessage,
+    }
+  } catch {
+    return { code: fallbackCode, message: fallbackMessage }
+  }
+}
+
+function settleFetchPaid(response: Response, resource: string, json: boolean): never {
+  const receiptHeader = response.headers.get('Mandate-Payment-Receipt')
+  const receipt = receiptHeader ? decodeReceipt(receiptHeader) : null
+
+  if (!receipt) {
+    exitFetchPaidError('invalid_receipt', 'Missing or invalid payment receipt', json, 1)
+  }
+
+  writeFetchPaidSettled(receipt, resource, json)
+  process.exit(0)
+}
+
+export async function fetchPaid(opts: FetchPaidOptions): Promise<void> {
+  let response: Response
+
+  try {
+    response = await fetch(opts.apiUrl + opts.resource)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    exitFetchPaidError('network_error', message, opts.json, 1)
+  }
+
+  if (response.status === 200) {
+    settleFetchPaid(response, opts.resource, opts.json)
+  }
+
+  if (response.status !== 402) {
+    const error = await readFetchPaidError(response, 'fetch_paid_failed', `HTTP ${response.status}`)
+    exitFetchPaidError(error.code, error.message, opts.json, isTerminalFetchPaidError(error.code) ? 2 : 1)
+  }
+
+  const challengeHeader = response.headers.get('Mandate-Payment-Required')
+  const challenge = challengeHeader ? decodeChallenge(challengeHeader) : null
+  const offer = challenge?.accepts[0]
+
+  if (!challenge || !offer) {
+    exitFetchPaidError('invalid_challenge', 'Missing or invalid payment challenge', opts.json, 1)
+  }
+
+  const authorization: PaymentAuthorization = {
+    version: 1,
+    offerId: offer.offerId,
+    mandateId: opts.mandateId,
+    capabilityToken: opts.capabilityToken,
+    amountCents: offer.amountCents,
+    merchant: offer.merchant,
+    cartHash: computeCartHash({ item: offer.description, mandateId: opts.mandateId, merchant: offer.merchant }),
+    idempotencyKey: generateIdempotencyKey(),
+  }
+
+  const encodedAuthorization = encodeAuthorization(authorization)
+  let paid: Response
+
+  try {
+    paid = await fetch(opts.apiUrl + opts.resource, {
+      headers: { 'Mandate-Payment-Authorization': encodedAuthorization },
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    exitFetchPaidError('network_error', message, opts.json, 1)
+  }
+
+  if (paid.status === 200) {
+    settleFetchPaid(paid, opts.resource, opts.json)
+  }
+
+  if (paid.status === 409) {
+    const error = await readFetchPaidError(paid, 'mandate_already_spent', 'Mandate already spent')
+    exitFetchPaidError(error.code, error.message, opts.json, 2)
+  }
+
+  const error = await readFetchPaidError(paid, 'fetch_paid_failed', `HTTP ${paid.status}`)
+  exitFetchPaidError(error.code, error.message, opts.json, isTerminalFetchPaidError(error.code) ? 2 : 1)
 }
 
 function errorCodeForMandateStatus(status: MandateStatus): ErrorCode {
