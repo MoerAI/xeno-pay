@@ -7,6 +7,7 @@ import { getIssuer } from './issuer/index.ts';
 import { logger } from './logger.ts';
 import { agentPayRouter, reconcilePendingExecutions } from './routes/agent-pay.ts';
 import { mandatesRouter } from './routes/mandates.ts';
+import { paidRouter } from './routes/paid.ts';
 
 export const app = new Hono();
 
@@ -23,6 +24,7 @@ app.get('/health', (c) => {
 
 app.route('/mandates', mandatesRouter);
 app.route('/agent', agentPayRouter);
+app.route('/paid', paidRouter);
 
 app.onError((err, c) => {
   logger.error('Unhandled error', { message: err.message });
