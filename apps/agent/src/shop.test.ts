@@ -218,4 +218,21 @@ describe('fetchPaid', () => {
     expect(JSON.parse(result.stdout).code).toBe('resource_mismatch')
     expect(calls).toHaveLength(1)
   })
+
+  test('treats a 201 response with a receipt header as settled', async () => {
+    const calls: { url: string; init?: RequestInit }[] = []
+    const challenge = makeChallenge()
+    const receipt = makeReceipt()
+
+    const result = await runFetchPaid((async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      if (calls.length === 1) {
+        return new Response(null, { status: 402, headers: { 'Mandate-Payment-Required': encodeChallenge(challenge) } })
+      }
+      return new Response(null, { status: 201, headers: { 'Mandate-Payment-Receipt': encodeReceipt(receipt) } })
+    }) as typeof fetch)
+
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'settled' })
+  })
 })

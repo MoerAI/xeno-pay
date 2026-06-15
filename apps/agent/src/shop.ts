@@ -311,7 +311,7 @@ export async function fetchPaid(opts: FetchPaidOptions): Promise<void> {
     exitFetchPaidError('network_error', message, opts.json, 1)
   }
 
-  if (paid.status === 200) {
+  if (paid.status >= 200 && paid.status < 300 && paid.headers.get('Mandate-Payment-Receipt')) {
     settleFetchPaid(paid, opts.resource, opts.json)
   }
 
