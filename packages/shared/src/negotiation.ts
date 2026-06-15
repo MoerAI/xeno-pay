@@ -59,8 +59,9 @@ const isString = (value: unknown): value is string => typeof value === 'string';
 
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 
-const isHexString = (value: unknown): value is `0x${string}` =>
-  isString(value) && value.startsWith('0x');
+const hashPattern = /^0x[0-9a-fA-F]{64}$/;
+
+const isHash = (value: unknown): value is `0x${string}` => isString(value) && hashPattern.test(value);
 
 const isMerchant = (value: unknown): value is MandateOffer['merchant'] =>
   isRecord(value) &&
@@ -93,15 +94,15 @@ const isPaymentAuthorization = (value: unknown): value is PaymentAuthorization =
   isString(value.capabilityToken) &&
   isInteger(value.amountCents) &&
   isMerchant(value.merchant) &&
-  isHexString(value.cartHash) &&
+  isHash(value.cartHash) &&
   isString(value.idempotencyKey);
 
 const isPaymentReceipt = (value: unknown): value is PaymentReceipt =>
   isRecord(value) &&
   value.version === 1 &&
   value.status === 'settled' &&
-  isHexString(value.receiptHash) &&
-  isHexString(value.mantleTxHash) &&
+  isHash(value.receiptHash) &&
+  isHash(value.mantleTxHash) &&
   isInteger(value.amountCents);
 
 export const encodeChallenge = (challenge: PaymentChallenge): string => encodeJson(challenge);

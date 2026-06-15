@@ -42,7 +42,7 @@ describe('payment negotiation codecs', () => {
       capabilityToken: 'capability-token-123',
       amountCents: 4200,
       merchant,
-      cartHash: '0xabc123',
+      cartHash: `0x${'ab'.repeat(32)}`,
       idempotencyKey: 'idem_123',
     };
 
@@ -53,8 +53,8 @@ describe('payment negotiation codecs', () => {
     const receipt: PaymentReceipt = {
       version: 1,
       status: 'settled',
-      receiptHash: '0xreceipt123',
-      mantleTxHash: '0xtx123',
+      receiptHash: `0x${'cd'.repeat(32)}`,
+      mantleTxHash: `0x${'ef'.repeat(32)}`,
       amountCents: 4200,
     };
 
@@ -90,12 +90,39 @@ describe('payment negotiation codecs', () => {
       capabilityToken: 'capability-token-123',
       amountCents: 2500,
       merchant: { domain: 'agentpay-demo', name: '한국상점 ☕', category: '전자제품' },
-      cartHash: '0xabc123',
+      cartHash: `0x${'ab'.repeat(32)}`,
       idempotencyKey: 'idem_123',
     };
 
     expect(() => encodeAuthorization(authorization)).not.toThrow();
     expect(decodeAuthorization(encodeAuthorization(authorization))).toEqual(authorization);
+  });
+
+  test('returns null for authorization with a non-32-byte cartHash', () => {
+    const encoded = encodeAuthorization({
+      version: 1,
+      offerId: 'offer_123',
+      mandateId: 7,
+      capabilityToken: 'capability-token-123',
+      amountCents: 4200,
+      merchant,
+      cartHash: '0x',
+      idempotencyKey: 'idem_123',
+    });
+
+    expect(decodeAuthorization(encoded)).toBeNull();
+  });
+
+  test('returns null for receipt with a non-32-byte hash', () => {
+    const encoded = encodeReceipt({
+      version: 1,
+      status: 'settled',
+      receiptHash: '0xabc',
+      mantleTxHash: `0x${'ef'.repeat(32)}`,
+      amountCents: 4200,
+    });
+
+    expect(decodeReceipt(encoded)).toBeNull();
   });
 
   test('returns null for malformed challenge input', () => {

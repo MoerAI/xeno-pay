@@ -35,8 +35,8 @@ function makeReceipt(): PaymentReceipt {
   return {
     version: 1,
     status: 'settled',
-    receiptHash: '0xreceipt123',
-    mantleTxHash: '0xtx123',
+    receiptHash: `0x${'cd'.repeat(32)}`,
+    mantleTxHash: `0x${'ef'.repeat(32)}`,
     amountCents: 2500,
   }
 }
