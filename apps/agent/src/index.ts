@@ -147,9 +147,9 @@ if (command === 'shop') {
     process.exit(1)
   }
 
-  const mandateId = parseInt(mandateIdStr, 10)
-  if (isNaN(mandateId)) {
-    console.error('--mandate must be a number')
+  const mandateId = parsePositiveInt(mandateIdStr)
+  if (!Number.isInteger(mandateId)) {
+    console.error('--mandate must be a positive integer')
     process.exit(1)
   }
 
