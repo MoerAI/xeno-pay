@@ -54,11 +54,17 @@ interface PaymentMethodRow {
 }
 
 type SettleHttpStatus = 200 | 401 | 402 | 404 | 409 | 410 | 422;
+type ApprovedSettleResult = { outcome: 'approved'; httpStatus: 200; body: AgentPayResponse; replayed: boolean };
+type DeclinedSettleResult = { outcome: 'declined'; httpStatus: 402; body: ErrorBody };
+type ErrorSettleResult = { outcome: 'error'; httpStatus: Exclude<SettleHttpStatus, 200 | 402>; body: ErrorBody };
 
-export type SettleResult =
-  | { outcome: 'approved'; httpStatus: 200; body: AgentPayResponse; replayed: boolean }
+export type SettleResult = ApprovedSettleResult | DeclinedSettleResult | ErrorSettleResult;
+
+export type ReserveResult =
+  | { outcome: 'reserved'; executionId: number }
+  | { outcome: 'approved'; httpStatus: 200; body: AgentPayResponse; replayed: true }
   | { outcome: 'declined'; httpStatus: 402; body: ErrorBody }
-  | { outcome: 'error'; httpStatus: Exclude<SettleHttpStatus, 200 | 402>; body: ErrorBody };
+  | { outcome: 'error'; httpStatus: 401 | 404 | 409 | 410 | 422; body: ErrorBody };
 
 export class ConcurrentExecutionError extends Error {
   constructor() {
@@ -72,41 +78,51 @@ export class ApprovedExecutionRaceError extends Error {
   }
 }
 
-export async function settlePayment(database: Database, issuer: IssuerAdapter, body: AgentPayRequest): Promise<SettleResult> {
+export async function reservePayment(database: Database, issuer: IssuerAdapter, body: AgentPayRequest): Promise<ReserveResult> {
   const existing = getExecution(database, body.mandateId, body.idempotencyKey);
   if (existing) {
     if (existing.status === 'approved') {
-      return approvedSettleResult(await approvedResponseFromExecution(issuer, existing), true);
+      return { outcome: 'approved', httpStatus: 200, body: await approvedResponseFromExecution(issuer, existing), replayed: true };
     }
     if (existing.status === 'pending') {
       return errorSettleResult('mandate_already_spent', 'Payment execution already in progress', 409);
     }
   }
 
-  let executionId: number;
+  const mandate = getMandate(database, body.mandateId);
+  if (!mandate) {
+    return errorSettleResult('mandate_not_found', 'Mandate not found', 404);
+  }
+
+  const decision = evaluate(mandate, null, body);
+  if (!decision.allow) {
+    return errorSettleResult(decision.code, messageForError(decision.code), statusForError(decision.code));
+  }
+
+  const paymentMethod = getPaymentMethod(database, mandate.user_address);
+  if (!paymentMethod) {
+    return declinedSettleResult('issuer_declined', 'Issuer declined payment');
+  }
+
   try {
-    executionId = insertPendingExecution(database, body);
+    return { outcome: 'reserved', executionId: insertPendingExecution(database, body) };
   } catch (error) {
     if (error instanceof ApprovedExecutionRaceError) {
-      return approvedSettleResult(await approvedResponseFromExecution(issuer, error.execution), true);
+      return { outcome: 'approved', httpStatus: 200, body: await approvedResponseFromExecution(issuer, error.execution), replayed: true };
     }
     if (error instanceof ConcurrentExecutionError) {
       return errorSettleResult('mandate_already_spent', 'Payment execution already in progress', 409);
     }
     throw error;
   }
+}
 
+export async function captureReservedPayment(database: Database, issuer: IssuerAdapter, body: AgentPayRequest, executionId: number): Promise<SettleResult> {
   try {
     const mandate = getMandate(database, body.mandateId);
     if (!mandate) {
       rejectExecution(database, executionId, 'mandate_not_found');
       return errorSettleResult('mandate_not_found', 'Mandate not found', 404);
-    }
-
-    const decision = evaluate(mandate, null, body);
-    if (!decision.allow) {
-      rejectExecution(database, executionId, decision.code);
-      return errorSettleResult(decision.code, messageForError(decision.code), statusForError(decision.code));
     }
 
     const paymentMethod = getPaymentMethod(database, mandate.user_address);
@@ -150,6 +166,19 @@ export async function settlePayment(database: Database, issuer: IssuerAdapter, b
     database.query("UPDATE payment_executions SET status = 'needs_review' WHERE id = ? AND status = 'pending'").run(executionId);
     throw error;
   }
+}
+
+export function releasePaymentReservation(database: Database, executionId: number): void {
+  database.query("DELETE FROM payment_executions WHERE id = ? AND status = 'pending'").run(executionId);
+}
+
+export async function settlePayment(database: Database, issuer: IssuerAdapter, body: AgentPayRequest): Promise<SettleResult> {
+  const reservation = await reservePayment(database, issuer, body);
+  if (reservation.outcome !== 'reserved') {
+    return reservation;
+  }
+
+  return captureReservedPayment(database, issuer, body, reservation.executionId);
 }
 
 export function insertPendingExecution(database: Database, payRequest: AgentPayRequest): number {
@@ -278,15 +307,15 @@ export async function markFailedOnchain(mandateId: number, failureHash: `0x${str
   return receipt.transactionHash;
 }
 
-function approvedSettleResult(body: AgentPayResponse, replayed = false): SettleResult {
+function approvedSettleResult(body: AgentPayResponse, replayed = false): ApprovedSettleResult {
   return { outcome: 'approved', httpStatus: 200, body, replayed };
 }
 
-function declinedSettleResult(code: 'issuer_declined', message: string): SettleResult {
+function declinedSettleResult(code: 'issuer_declined', message: string): DeclinedSettleResult {
   return { outcome: 'declined', httpStatus: 402, body: errorBody(code, message) };
 }
 
-function errorSettleResult(code: ErrorCode, message: string, httpStatus: Exclude<SettleHttpStatus, 200 | 402>): SettleResult {
+function errorSettleResult(code: ErrorCode, message: string, httpStatus: Exclude<SettleHttpStatus, 200 | 402>): ErrorSettleResult {
   return { outcome: 'error', httpStatus, body: errorBody(code, message) };
 }
 

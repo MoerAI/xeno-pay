@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS payment_executions (
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   FOREIGN KEY (mandate_id) REFERENCES mandates(id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_executions_one_active_per_mandate
+ON payment_executions(mandate_id) WHERE status IN ('pending','approved');
 `;
 
 const userAddress = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd';
@@ -130,6 +133,29 @@ describe('requireMandatePayment', () => {
     expect(receipt?.receiptHash).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
+  it('reserves before the handler and captures after a successful response', async () => {
+    let pendingRowsWhileHandler = 0;
+    app.get('/test-capture-after-success', requireMandatePayment(offer, database), (c) => {
+      pendingRowsWhileHandler = countPaymentExecutions('pending');
+      return c.json({ ok: true });
+    });
+    const mandate = await createActiveMandate();
+
+    const response = await app.request('/test-capture-after-success', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-capture-after-success' })) },
+    });
+    const body = (await response.json()) as { ok: boolean };
+    const receipt = decodeReceipt(requiredHeader(response, 'Mandate-Payment-Receipt'));
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({ ok: true });
+    expect(pendingRowsWhileHandler).toBe(1);
+    expect(receipt?.status).toBe('settled');
+    expect(getMandateStatus(mandate.mandateId)).toBe('spent');
+    expect(countPaymentExecutions('pending')).toBe(0);
+    expect(countPaymentExecutions('approved')).toBe(1);
+  });
+
   it('returns a terminal conflict for a spent mandate reuse attempt', async () => {
     const mandate = await createActiveMandate();
     const approvedResponse = await getProtectedResource(buildAuthorization(mandate, { idempotencyKey: 'idem-approved' }));
@@ -166,6 +192,48 @@ describe('requireMandatePayment', () => {
 
     const row = database.query<{ status: string }, [number]>('SELECT status FROM mandates WHERE id = ?').get(mandate.mandateId);
     expect(row?.status).toBe('active');
+  });
+
+  it('releases the reservation when the protected handler fails', async () => {
+    let pendingRowsWhileHandler = 0;
+    app.get('/test-release-after-error', requireMandatePayment(offer, database), (c) => {
+      pendingRowsWhileHandler = countPaymentExecutions('pending');
+      return c.json({ error: 'boom' }, 500);
+    });
+    const mandate = await createActiveMandate();
+
+    const response = await app.request('/test-release-after-error', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-release-after-error' })) },
+    });
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get('Mandate-Payment-Receipt')).toBeNull();
+    expect(pendingRowsWhileHandler).toBe(1);
+    expect(getMandateStatus(mandate.mandateId)).toBe('active');
+    expect(countPaymentExecutions()).toBe(0);
+  });
+
+  it('blocks a second active reservation for the same mandate before running the handler', async () => {
+    let handlerRan = false;
+    app.get('/test-concurrent-reservation', requireMandatePayment(offer, database), (c) => {
+      handlerRan = true;
+      return c.json({ ok: true });
+    });
+    const mandate = await createActiveMandate();
+    database
+      .query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, merchant_domain, cart_hash, status, idempotency_key) VALUES (?, 'mock', ?, 'USD', ?, ?, 'pending', ?)")
+      .run(mandate.mandateId, offer.amountCents, offer.merchant.domain, `0x${'11'.repeat(32)}`, 'idem-existing-pending');
+
+    const response = await app.request('/test-concurrent-reservation', {
+      headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildAuthorization(mandate, { idempotencyKey: 'idem-second-reservation' })) },
+    });
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(409);
+    expect(body.error.code).toBe('mandate_already_spent');
+    expect(handlerRan).toBe(false);
+    expect(response.headers.get('Mandate-Payment-Receipt')).toBeNull();
+    expect(countPaymentExecutions('pending')).toBe(1);
   });
 
   it('does not run the protected handler when the capability token is invalid', async () => {
@@ -247,6 +315,18 @@ describe('requireMandatePayment', () => {
     const value = response.headers.get(name);
     expect(value).toBeTruthy();
     return value ?? '';
+  }
+
+  function getMandateStatus(mandateId: number): string {
+    const row = database.query<{ status: string }, [number]>('SELECT status FROM mandates WHERE id = ?').get(mandateId);
+    return row?.status ?? 'missing';
+  }
+
+  function countPaymentExecutions(status?: string): number {
+    const row = status
+      ? database.query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM payment_executions WHERE status = ?').get(status)
+      : database.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM payment_executions').get();
+    return row?.count ?? 0;
   }
 
   function executeSchema(schema: string): void {

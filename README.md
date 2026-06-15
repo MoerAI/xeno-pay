@@ -158,8 +158,14 @@ AgentPay supports HTTP-native payment gating through the **Mandate Payment Negot
 1. **Agent requests a resource**, `GET /paid/quote` with no auth header
 2. **Server responds `402 Payment Required`**, includes `Mandate-Payment-Required` header, a base64 JSON challenge with offer details
 3. **Agent decodes the challenge**, builds a `Mandate-Payment-Authorization` header with mandate ID and capability token, then retries
-4. **Server settles through the existing mandate path**, policy to issuer to on-chain `markSpent`, then responds `200` with `Mandate-Payment-Receipt` header
+4. **Server reserves the mandate, runs the handler, then captures after success**, policy to issuer to on-chain `markSpent`, then responds `200` with `Mandate-Payment-Receipt` header
 5. **Reuse is blocked**, a second request with the same mandate returns `409 mandate_already_spent`
+
+### Middleware Contract
+
+The MPN middleware takes an exclusive pre-execution reservation on the mandate, runs the protected handler, and captures payment plus marks the mandate spent only after the handler has produced a successful (`<400`) response. If capture fails after the handler succeeds, the protected body is suppressed and the agent receives the payment failure instead.
+
+This middleware is intended for read-only or idempotent resources such as `GET /paid/quote`. Side-effectful handlers should settle inside their own workflow or implement compensation, because HTTP can only guarantee that capture does not happen before a successful response is generated; it cannot guarantee that the client actually received that response. Agents should use idempotency keys and receipt retry paths for recovery.
 
 ### Headers
 

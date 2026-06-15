@@ -5,7 +5,7 @@ import { decodeAuthorization, encodeChallenge, encodeReceipt } from '@agentpay/s
 import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { getIssuer } from '../issuer/index.ts';
-import { getMandateAgentId, preflightPaymentPolicy, settlePayment } from '../payments/settlement.ts';
+import { captureReservedPayment, getMandateAgentId, releasePaymentReservation, reservePayment } from '../payments/settlement.ts';
 
 const challengeReason = 'payment required';
 const challengeBody: ErrorBody = { error: { code: 'issuer_declined', message: 'Payment required' } };
@@ -37,19 +37,28 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
       idempotencyKey: authorization.idempotencyKey,
     };
 
-    const preflight = preflightPaymentPolicy(database, body);
-    if (!preflight.allow) {
-      return failureResponse(c, offer, preflight.body, preflight.httpStatus);
+    const issuer = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY);
+    const reservation = await reservePayment(database, issuer, body);
+    if (reservation.outcome === 'approved') {
+      return c.json(replayedBody, 409);
+    }
+    if (reservation.outcome !== 'reserved') {
+      return failureResponse(c, offer, reservation.body, reservation.httpStatus);
     }
 
-    await next();
+    try {
+      await next();
+    } catch (error) {
+      releasePaymentReservation(database, reservation.executionId);
+      throw error;
+    }
 
     if (c.res.status >= 400) {
+      releasePaymentReservation(database, reservation.executionId);
       return undefined;
     }
 
-    const issuer = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY);
-    const result = await settlePayment(database, issuer, body);
+    const result = await captureReservedPayment(database, issuer, body, reservation.executionId);
 
     if (result.outcome === 'approved') {
       if (result.replayed) {

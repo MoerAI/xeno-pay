@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS payment_executions (
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   FOREIGN KEY (mandate_id) REFERENCES mandates(id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_executions_one_active_per_mandate
+ON payment_executions(mandate_id) WHERE status IN ('pending','approved');
 `);
 
 const issuerSchema = resolve(import.meta.dir, './issuer/schema.sql');
