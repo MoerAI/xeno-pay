@@ -9,6 +9,7 @@ import { settlePayment } from '../payments/settlement.ts';
 
 const challengeReason = 'payment required';
 const challengeBody: ErrorBody = { error: { code: 'issuer_declined', message: 'Payment required' } };
+const replayedBody: ErrorBody = { error: { code: 'mandate_already_spent', message: 'Mandate already spent' } };
 const terminalErrorStatuses = new Set([409, 410]);
 
 export function requireMandatePayment(offer: MandateOffer, database: Database = db): (c: Context, next: Next) => Promise<Response | undefined> {
@@ -38,6 +39,9 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
 
     const result = await settlePayment(database, issuer, body);
     if (result.outcome === 'approved') {
+      if (result.replayed) {
+        return c.json(replayedBody, 409);
+      }
       c.header(
         'Mandate-Payment-Receipt',
         encodeReceipt({

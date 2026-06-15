@@ -56,7 +56,7 @@ interface PaymentMethodRow {
 type SettleHttpStatus = 200 | 401 | 402 | 404 | 409 | 410 | 422;
 
 export type SettleResult =
-  | { outcome: 'approved'; httpStatus: 200; body: AgentPayResponse }
+  | { outcome: 'approved'; httpStatus: 200; body: AgentPayResponse; replayed: boolean }
   | { outcome: 'declined'; httpStatus: 402; body: ErrorBody }
   | { outcome: 'error'; httpStatus: Exclude<SettleHttpStatus, 200 | 402>; body: ErrorBody };
 
@@ -76,7 +76,7 @@ export async function settlePayment(database: Database, issuer: IssuerAdapter, b
   const existing = getExecution(database, body.mandateId, body.idempotencyKey);
   if (existing) {
     if (existing.status === 'approved') {
-      return approvedSettleResult(await approvedResponseFromExecution(issuer, existing));
+      return approvedSettleResult(await approvedResponseFromExecution(issuer, existing), true);
     }
     if (existing.status === 'pending') {
       return errorSettleResult('mandate_already_spent', 'Payment execution already in progress', 409);
@@ -88,7 +88,7 @@ export async function settlePayment(database: Database, issuer: IssuerAdapter, b
     executionId = insertPendingExecution(database, body);
   } catch (error) {
     if (error instanceof ApprovedExecutionRaceError) {
-      return approvedSettleResult(await approvedResponseFromExecution(issuer, error.execution));
+      return approvedSettleResult(await approvedResponseFromExecution(issuer, error.execution), true);
     }
     if (error instanceof ConcurrentExecutionError) {
       return errorSettleResult('mandate_already_spent', 'Payment execution already in progress', 409);
@@ -258,8 +258,8 @@ export async function markFailedOnchain(mandateId: number, failureHash: `0x${str
   return receipt.transactionHash;
 }
 
-function approvedSettleResult(body: AgentPayResponse): SettleResult {
-  return { outcome: 'approved', httpStatus: 200, body };
+function approvedSettleResult(body: AgentPayResponse, replayed = false): SettleResult {
+  return { outcome: 'approved', httpStatus: 200, body, replayed };
 }
 
 function declinedSettleResult(code: 'issuer_declined', message: string): SettleResult {

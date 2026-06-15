@@ -136,6 +136,22 @@ describe('GET /paid/quote negotiation', () => {
     expect(body.error.code).toBe('mandate_already_spent');
   });
 
+  test('GET /paid/quote blocks replay of the same authorization header', async () => {
+    const mandate = await createActiveMandate();
+    const authorization = buildAuthorization(mandate, { idempotencyKey: 'idem-paid-replay' });
+
+    const firstResponse = await getPaidQuote(authorization);
+    expect(firstResponse.status).toBe(200);
+
+    // Security: replaying the same idempotencyKey must not re-serve the paid resource.
+    const replayResponse = await getPaidQuote(authorization);
+    const body = (await replayResponse.json()) as ErrorBody;
+
+    expect(replayResponse.status).toBe(409);
+    expect(body.error.code).toBe('mandate_already_spent');
+    expect(replayResponse.headers.get('Mandate-Payment-Receipt')).toBeNull();
+  });
+
   async function createActiveMandate(): Promise<CreatedMandate> {
     const createResponse = await app.request('/mandates', {
       method: 'POST',
