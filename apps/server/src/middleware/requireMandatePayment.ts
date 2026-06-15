@@ -5,7 +5,7 @@ import { decodeAuthorization, encodeChallenge, encodeReceipt } from '@agentpay/s
 import { db } from '../db.ts';
 import { env } from '../env.ts';
 import { getIssuer } from '../issuer/index.ts';
-import { settlePayment } from '../payments/settlement.ts';
+import { getMandateAgentId, settlePayment } from '../payments/settlement.ts';
 
 const challengeReason = 'payment required';
 const challengeBody: ErrorBody = { error: { code: 'issuer_declined', message: 'Payment required' } };
@@ -25,9 +25,10 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
     }
 
     const issuer = getIssuer(env.ISSUER_PROVIDER, database, env.STRIPE_SECRET_KEY);
+    const mandateAgentId = getMandateAgentId(database, authorization.mandateId);
     const body: AgentPayRequest = {
       mandateId: authorization.mandateId,
-      agentId: authorization.offerId,
+      agentId: mandateAgentId ?? authorization.offerId,
       amountCents: offer.amountCents,
       currency: 'USD',
       merchant: offer.merchant,

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS payment_executions (
 `;
 
 const userAddress = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd';
+const agentAddress = '0x0000000000000000000000000000000000000001';
 const merchant = { domain: 'agentpay-demo', name: 'AgentPay Demo', category: 'digital_goods' };
 const offer: MandateOffer = {
   offerId: 'mpn-offer-1',
@@ -158,7 +159,7 @@ describe('requireMandatePayment', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         userAddress,
-        agentId: offer.offerId,
+        agentId: agentAddress,
         maxAmountCents: 5000,
         currency: 'USD',
         merchantAllowlist: [offer.merchant.domain],

@@ -368,7 +368,7 @@ async function runDemoD(contractAddress: `0x${string}` | null): Promise<void> {
 }
 
 async function runDemoE(contractAddress: `0x${string}` | null): Promise<void> {
-  const mandate = await createConfirmedMandate('Demo E', 5, contractAddress, { agentId: 'paid-quote-v1', merchantAllowlist: [DEMO_MERCHANT.domain] })
+  const mandate = await createConfirmedMandate('Demo E', 5, contractAddress, { merchantAllowlist: [DEMO_MERCHANT.domain] })
 
   narrate('Demo E: requesting paid quote without authorization')
   const challengeResponse = await requestJson<ErrorBody>('/paid/quote')

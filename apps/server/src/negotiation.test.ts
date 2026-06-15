@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS payment_executions (
 `;
 
 const userAddress = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd';
+const agentAddress = '0x0000000000000000000000000000000000000001';
 const paidOfferId = 'paid-quote-v1';
 const paidMerchant = { domain: 'agentpay-demo', name: 'AgentPay Demo Shop', category: 'computer_software_stores' };
 
@@ -152,13 +153,22 @@ describe('GET /paid/quote negotiation', () => {
     expect(replayResponse.headers.get('Mandate-Payment-Receipt')).toBeNull();
   });
 
+  test('GET /paid/quote rejects an invalid capability token even though agent id is derived from the mandate', async () => {
+    const mandate = await createActiveMandate();
+    const response = await getPaidQuote(buildAuthorization(mandate, { capabilityToken: `${'ab'.repeat(32)}`, idempotencyKey: 'idem-bad-token' }));
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(402);
+    expect(body.error.code).toBe('invalid_capability_token');
+  });
+
   async function createActiveMandate(): Promise<CreatedMandate> {
     const createResponse = await app.request('/mandates', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         userAddress,
-        agentId: paidOfferId,
+        agentId: agentAddress,
         maxAmountCents: 5000,
         currency: 'USD',
         merchantAllowlist: [paidMerchant.domain],

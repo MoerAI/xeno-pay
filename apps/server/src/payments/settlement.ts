@@ -190,6 +190,10 @@ function getMandate(database: Database, id: number): MandateRow | null {
   return database.query<MandateRow, [number]>('SELECT * FROM mandates WHERE id = ?').get(id) ?? null;
 }
 
+export function getMandateAgentId(database: Database, mandateId: number): string | null {
+  return database.query<{ agent_id: string }, [number]>('SELECT agent_id FROM mandates WHERE id = ?').get(mandateId)?.agent_id ?? null;
+}
+
 function getPaymentMethod(database: Database, userAddress: string): PaymentMethodRow | null {
   return (
     database
