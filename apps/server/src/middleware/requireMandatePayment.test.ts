@@ -236,6 +236,16 @@ describe('requireMandatePayment', () => {
     expect(countPaymentExecutions('pending')).toBe(1);
   });
 
+  it('sets Cache-Control: no-store and Vary on successful paid responses', async () => {
+    const mandate = await createActiveMandate();
+
+    const response = await getProtectedResource(buildAuthorization(mandate, { idempotencyKey: 'idem-cache-check' }));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Vary')).toContain('Mandate-Payment-Authorization');
+  });
+
   it('rejects an authorization whose amountCents does not match the offer', async () => {
     const mandate = await createActiveMandate();
 

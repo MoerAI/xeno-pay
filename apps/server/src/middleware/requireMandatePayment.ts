@@ -80,6 +80,8 @@ export function requireMandatePayment(offer: MandateOffer, database: Database = 
           amountCents: offer.amountCents,
         }),
       );
+      c.res.headers.set('Cache-Control', 'no-store');
+      c.res.headers.set('Vary', 'Mandate-Payment-Authorization');
       return undefined;
     }
 
