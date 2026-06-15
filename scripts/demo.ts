@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createPublicClient, createWalletClient, fallback, http, keccak256, toBytes } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { mantleSepoliaTestnet } from 'viem/chains'
-import { MandateStatus, type AgentPayRequest, type AgentPayResponse, type CreateMandateRequest, type CreateMandateResponse, type ErrorBody, type MandateView } from '@agentpay/shared'
+import { decodeChallenge, decodeReceipt, encodeAuthorization, MandateStatus, type AgentPayRequest, type AgentPayResponse, type CreateMandateRequest, type CreateMandateResponse, type ErrorBody, type MandateView, type PaymentAuthorization, type PaymentChallenge } from '@agentpay/shared'
 import { CATALOG, DEMO_MERCHANT } from '../apps/agent/src/catalog.ts'
 import { attemptPayment, hasAttemptsRemaining, selectAlternativeItem, selectStrategy } from '../apps/agent/src/shop.ts'
 
@@ -16,7 +16,7 @@ const MANDATE_TX_HASH = `0x${'ab'.repeat(32)}` as `0x${string}`
 const ZERO_ADDRESS = `0x${'00'.repeat(20)}` as `0x${string}`
 const fast = process.argv.includes('--fast')
 
-type DemoKey = 'A' | 'B' | 'C' | 'D'
+type DemoKey = 'A' | 'B' | 'C' | 'D' | 'E'
 type DemoStatus = 'PASS' | 'FAIL'
 
 interface ConfirmedMandate {
@@ -32,7 +32,13 @@ interface HealthResponse {
 interface JsonResponse<T> {
   status: number
   ok: boolean
+  headers: Headers
   body: T
+}
+
+interface PaidQuoteResponse {
+  quote: { item: string; priceCents: number }
+  generatedAt: number
 }
 
 const results: Record<DemoKey, DemoStatus> = {
@@ -40,6 +46,7 @@ const results: Record<DemoKey, DemoStatus> = {
   B: 'FAIL',
   C: 'FAIL',
   D: 'FAIL',
+  E: 'FAIL',
 }
 
 const publicClient = createPublicClient({
@@ -104,6 +111,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<JsonRes
   return {
     status: response.status,
     ok: response.ok,
+    headers: response.headers,
     body,
   }
 }
@@ -142,7 +150,7 @@ function isErrorBody(body: unknown): body is ErrorBody {
   )
 }
 
-function createMandatePayload(): CreateMandateRequest {
+function createMandatePayload(overrides: Partial<CreateMandateRequest> = {}): CreateMandateRequest {
   return {
     userAddress: USER_ADDRESS,
     agentId: AGENT_ID,
@@ -150,6 +158,7 @@ function createMandatePayload(): CreateMandateRequest {
     currency: 'USD',
     merchantAllowlist: [DEMO_MERCHANT.domain],
     expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    ...overrides,
   }
 }
 
@@ -191,12 +200,12 @@ async function createLiveMandate(contractAddress: `0x${string}`, createResponse:
   return { txHash: receipt.transactionHash, onchainMandateId: mandateIdFromReceipt(contractAddress, receipt.logs) }
 }
 
-async function createConfirmedMandate(label: string, fallbackOnchainMandateId: number, contractAddress: `0x${string}` | null): Promise<ConfirmedMandate> {
+async function createConfirmedMandate(label: string, fallbackOnchainMandateId: number, contractAddress: `0x${string}` | null, payloadOverrides: Partial<CreateMandateRequest> = {}): Promise<ConfirmedMandate> {
   narrate(`${label}: creating $50 mandate`)
   const createResponse = await requestJson<CreateMandateResponse>('/mandates', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(createMandatePayload()),
+    body: JSON.stringify(createMandatePayload(payloadOverrides)),
   })
 
   assertDemo(createResponse.ok, `${label}: create mandate failed with HTTP ${createResponse.status}`)
@@ -247,6 +256,22 @@ async function postAgentPay<T>(request: AgentPayRequest): Promise<JsonResponse<T
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   })
+}
+
+function buildNegotiationAuthorization(mandate: ConfirmedMandate, challenge: PaymentChallenge): PaymentAuthorization {
+  const offer = challenge.accepts[0]
+  assertDemo(offer, 'Demo E: challenge did not include an accepted offer')
+
+  return {
+    version: 1,
+    offerId: offer.offerId,
+    mandateId: mandate.mandateId,
+    capabilityToken: mandate.capabilityToken,
+    amountCents: offer.amountCents,
+    merchant: offer.merchant,
+    cartHash: cartHashFor(offer.offerId, offer.amountCents),
+    idempotencyKey: randomUUID(),
+  }
 }
 
 function assertNonZeroMantleTx(label: string, txHash: `0x${string}`): void {
@@ -342,6 +367,45 @@ async function runDemoD(contractAddress: `0x${string}` | null): Promise<void> {
   await pause()
 }
 
+async function runDemoE(contractAddress: `0x${string}` | null): Promise<void> {
+  const mandate = await createConfirmedMandate('Demo E', 5, contractAddress, { agentId: 'paid-quote-v1', merchantAllowlist: [DEMO_MERCHANT.domain] })
+
+  narrate('Demo E: requesting paid quote without authorization')
+  const challengeResponse = await requestJson<ErrorBody>('/paid/quote')
+  assertDemo(challengeResponse.status === 402, `Demo E: expected unpaid request HTTP 402, got HTTP ${challengeResponse.status}`)
+  const challengeHeader = challengeResponse.headers.get('Mandate-Payment-Required')
+  assertDemo(challengeHeader, 'Demo E: unpaid request missing Mandate-Payment-Required')
+  const challenge = decodeChallenge(challengeHeader)
+  assertDemo(challenge, 'Demo E: unpaid challenge was not decodable')
+  const offer = challenge.accepts[0]
+  assertDemo(offer?.offerId === 'paid-quote-v1', `Demo E: expected paid-quote-v1 offer, got ${offer?.offerId ?? 'none'}`)
+  assertDemo(offer.amountCents === 2500, `Demo E: expected $25 offer, got ${offer.amountCents} cents`)
+
+  narrate('Demo E: paying for protected paid quote')
+  const paidResponse = await requestJson<PaidQuoteResponse | ErrorBody>('/paid/quote', {
+    headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildNegotiationAuthorization(mandate, challenge)) },
+  })
+  assertDemo(paidResponse.status === 200, `Demo E: expected authorized request HTTP 200, got HTTP ${paidResponse.status}`)
+  const receiptHeader = paidResponse.headers.get('Mandate-Payment-Receipt')
+  assertDemo(receiptHeader, 'Demo E: paid response missing Mandate-Payment-Receipt')
+  const receipt = decodeReceipt(receiptHeader)
+  assertDemo(receipt?.status === 'settled', 'Demo E: receipt was not settled')
+  assertDemo(receipt.amountCents === 2500, `Demo E: expected receipt amount 2500, got ${receipt.amountCents}`)
+  assertDemo('quote' in paidResponse.body && paidResponse.body.quote.priceCents === 2500, 'Demo E: paid quote body did not include priceCents=2500')
+  console.log(`Demo E: paid quote approved — price: ${paidResponse.body.quote.priceCents}, receipt: ${receipt.receiptHash}`)
+
+  narrate('Demo E: retrying spent mandate against paid quote')
+  const reuseResponse = await requestJson<PaidQuoteResponse | ErrorBody>('/paid/quote', {
+    headers: { 'Mandate-Payment-Authorization': encodeAuthorization(buildNegotiationAuthorization(mandate, challenge)) },
+  })
+  assertDemo(reuseResponse.status === 409, `Demo E: expected reuse HTTP 409, got HTTP ${reuseResponse.status}`)
+  assertErrorCode(reuseResponse.body, 'mandate_already_spent')
+
+  results.E = 'PASS'
+  console.log('E (pay-per-request 402→200→block): PASS')
+  await pause()
+}
+
 function reportFailure(label: DemoKey, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error)
   results[label] = 'FAIL'
@@ -353,14 +417,15 @@ function printScoreboard(): void {
   console.log('========================================')
   console.log('AGENTPAY DEMO RESULTS')
   console.log('========================================')
-  console.log(`A: ${results.A}  B: ${results.B}  C: ${results.C}  D: ${results.D}`)
+  console.log(`A: ${results.A}  B: ${results.B}  C: ${results.C}  D: ${results.D}  E: ${results.E}`)
   console.log(`A (normal pay $42):     ${results.A}`)
   console.log(`B (over-limit $75):     ${results.B}`)
   console.log(`C (reuse blocked $3):   ${results.C}`)
   console.log(`D (recovery $75->$42):  ${results.D}`)
+  console.log(`E (pay-per-request 402→200→block): ${results.E}`)
   console.log('========================================')
   if (Object.values(results).every((result) => result === 'PASS')) {
-    console.log('All demos passed! ✓')
+    console.log('A/B/C/D/E all PASS')
   } else {
     console.log('One or more demos failed.')
   }
@@ -395,6 +460,12 @@ async function main(): Promise<void> {
     await runDemoD(health.contract)
   } catch (error) {
     reportFailure('D', error)
+  }
+
+  try {
+    await runDemoE(health.contract)
+  } catch (error) {
+    reportFailure('E', error)
   }
 
   printScoreboard()
