@@ -11,7 +11,7 @@ import { paidRouter } from './routes/paid.ts';
 
 export const app = new Hono();
 
-app.use('*', cors({ origin: ['http://localhost:3000', 'http://localhost:3001'] }));
+app.use('*', cors({ origin: ['http://localhost:3000', 'http://localhost:3001'], exposeHeaders: ['Mandate-Payment-Required', 'Mandate-Payment-Receipt'] }));
 
 app.get('/health', (c) => {
   return c.json({
