@@ -293,6 +293,37 @@ describe('POST /agent/pay', () => {
     return row?.count ?? 0;
   }
 
+  it('deduplicates active executions before creating the mandate-level unique index', () => {
+    const legacyDb = new Database(':memory:');
+    const schemaWithoutIndex = appSchema.replace(/CREATE UNIQUE INDEX[\s\S]*?;/, '');
+    for (const stmt of schemaWithoutIndex.split(';').map((s) => s.trim()).filter(Boolean)) {
+      legacyDb.query(stmt).run();
+    }
+    legacyDb.query("INSERT INTO mandates (user_address, agent_id, policy_hash, payment_ref_hash, max_amount_cents, expires_at, status, nonce) VALUES ('0xabc', 'agent1', 'ph', 'prh', 5000, 9999999999, 'active', 'nonce-dup-test')").run();
+    const mandateId = (legacyDb.query<{ id: number }, []>('SELECT id FROM mandates').get())!.id;
+    legacyDb.query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, status, idempotency_key) VALUES (?, 'mock', 100, 'USD', 'pending', 'idem-old-1')").run(mandateId);
+    legacyDb.query("INSERT INTO payment_executions (mandate_id, provider, amount_cents, currency, status, idempotency_key) VALUES (?, 'mock', 100, 'USD', 'pending', 'idem-old-2')").run(mandateId);
+
+    expect(() => {
+      legacyDb.exec(`
+        UPDATE payment_executions
+        SET status = 'needs_review'
+        WHERE status IN ('pending', 'approved')
+          AND id NOT IN (
+            SELECT MAX(id) FROM payment_executions
+            WHERE status IN ('pending', 'approved')
+            GROUP BY mandate_id
+          );
+        CREATE UNIQUE INDEX IF NOT EXISTS payment_executions_one_active_per_mandate
+        ON payment_executions(mandate_id) WHERE status IN ('pending','approved');
+      `);
+    }).not.toThrow();
+
+    const activeCount = legacyDb.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM payment_executions WHERE status IN ('pending','approved')").get()!.count;
+    expect(activeCount).toBe(1);
+    legacyDb.close();
+  });
+
   function executeSchema(schema: string): void {
     for (const statement of schema.split(';').map((value) => value.trim()).filter(Boolean)) {
       database.query(statement).run();

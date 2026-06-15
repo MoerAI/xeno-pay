@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS payment_executions (
   FOREIGN KEY (mandate_id) REFERENCES mandates(id)
 );
 
+UPDATE payment_executions
+SET status = 'needs_review'
+WHERE status IN ('pending', 'approved')
+  AND id NOT IN (
+    SELECT MAX(id) FROM payment_executions
+    WHERE status IN ('pending', 'approved')
+    GROUP BY mandate_id
+  );
+
 CREATE UNIQUE INDEX IF NOT EXISTS payment_executions_one_active_per_mandate
 ON payment_executions(mandate_id) WHERE status IN ('pending','approved');
 `);
