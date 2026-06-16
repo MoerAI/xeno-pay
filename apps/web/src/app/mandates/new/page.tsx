@@ -7,6 +7,7 @@ import type { TransactionReceipt } from 'viem'
 import { useAccount, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
+const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const contractAddress = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS as `0x${string}` | undefined
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
 const fakeTxHash = `0x${'00'.repeat(32)}` as `0x${string}`
@@ -83,6 +84,29 @@ function normalizeCreateResponse(response: JsonCreateMandateResponse): CreateMan
   return {
     ...response,
     contractCall: { functionName: 'createMandate', args: [agent as `0x${string}`, executor as `0x${string}`, policyHash, paymentRefHash, BigInt(maxAmount), BigInt(expiresAt)] },
+  }
+}
+
+function randomHexString(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// DEMO-ONLY: synthesize a mandate draft client-side when no backend is reachable (NEXT_PUBLIC_USE_FIXTURES=1).
+function buildFixtureCreateResponse(request: MandateTerms): CreateMandateResponse {
+  const policyHash = `0x${randomHexString(32)}` as `0x${string}`
+  const agentArg = request.agentId.startsWith('0x') ? request.agentId : zeroAddress
+
+  return {
+    mandateDraftId: Math.floor(1000 + Math.random() * 9000),
+    policyHash,
+    paymentRefHash: fakeTxHash,
+    capabilityToken: randomHexString(32),
+    contractCall: {
+      functionName: 'createMandate',
+      args: [agentArg, zeroAddress, policyHash, fakeTxHash, BigInt(request.maxAmountCents), BigInt(request.expiresAt)],
+    },
   }
 }
 
@@ -189,6 +213,12 @@ export default function NewMandatePage() {
       setErrorState(null)
       setDraftRequest(request)
 
+      if (useFixtures) {
+        setCreateResponse(buildFixtureCreateResponse(request))
+        setStep('review')
+        return
+      }
+
       try {
         const response = await fetch(`${apiBaseUrl}/mandates`, {
           method: 'POST',
@@ -220,6 +250,12 @@ export default function NewMandatePage() {
     setStep('confirming')
     setErrorState(null)
 
+    if (useFixtures) {
+      setConfirmedMandate({ mandateId: onchainMandateId, capabilityToken: draft.capabilityToken, txHash: nextTxHash })
+      setStep('success')
+      return
+    }
+
     try {
       const response = await fetch(`${apiBaseUrl}/mandates/${draft.mandateDraftId}/confirm`, {
         method: 'POST',
@@ -243,7 +279,7 @@ export default function NewMandatePage() {
     hasConfirmedRef.current = false
     setErrorState(null)
 
-    if (isDemoMode) {
+    if (isDemoMode || useFixtures) {
       setTxHash(fakeTxHash)
       await confirmMandate(createResponse, fakeTxHash, createResponse.mandateDraftId)
       return
@@ -419,7 +455,7 @@ export default function NewMandatePage() {
               </button>
             </div>
 
-            {!address ? <Notice tone="amber">Connect a wallet before signing. The form can still create a demo draft for API checks.</Notice> : null}
+            {!address && !useFixtures ? <Notice tone="amber">Connect a wallet before signing. The form can still create a demo draft for API checks.</Notice> : null}
             {formError ? <Notice tone="red">{formError}</Notice> : null}
 
             <div className="flex flex-col gap-4 border-t border-gray-800 pt-6 md:flex-row md:items-center md:justify-between">
@@ -462,7 +498,7 @@ export default function NewMandatePage() {
           </div>
 
           <div className="mt-6 space-y-3">
-            {isDemoMode ? <Notice tone="amber">Demo mode - contract not deployed. Signing will be skipped and a fake transaction hash will be confirmed.</Notice> : null}
+            {isDemoMode || useFixtures ? <Notice tone="amber">Demo mode - signing is simulated and a demo transaction hash will be confirmed.</Notice> : null}
             <Notice tone="blue">Capability token is sealed until confirmation and will be shown once on the success screen.</Notice>
           </div>
         </section>

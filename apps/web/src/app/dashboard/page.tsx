@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { keccak256, toBytes } from 'viem'
 import { useMandates } from '@/hooks/useMandates'
+import { mandateFixtures } from '@/lib/fixtures'
 
 const statusLabels: Record<MandateStatus, string> = {
   [MandateStatus.None]: 'None',
@@ -26,6 +27,7 @@ const statusClasses: Record<MandateStatus, string> = {
 
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
+const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const zeroHash = `0x${'00'.repeat(32)}` as `0x${string}`
 
 interface ExecutionRow {
@@ -119,6 +121,28 @@ function TraceStep({ label, state }: { label: string; state: 'passed' | 'failed'
   )
 }
 
+function fixtureExecutions(mandateId: number): ExecutionRow[] {
+  const mandate = mandateFixtures.find((item) => item.id === mandateId)
+  if (!mandate || (mandate.status !== MandateStatus.Spent && mandate.status !== MandateStatus.Failed)) return []
+
+  const approved = mandate.status === MandateStatus.Spent
+  return [
+    {
+      id: mandateId * 100,
+      mandate_id: mandateId,
+      amount_cents: mandate.actualAmountCents ?? mandate.maxAmountCents,
+      currency: mandate.currency,
+      merchant_domain: mandate.merchantAllowlist[0] ?? null,
+      status: approved ? 'approved' : 'failed',
+      error_code: approved ? null : 'issuer_declined',
+      provider_card_id: approved ? 'ic_demo_card_001' : null,
+      receipt_hash: mandate.receiptHash ?? null,
+      onchain_tx_hash: mandate.spentTxHash ?? null,
+      created_at: mandate.createdAt,
+    },
+  ]
+}
+
 function ExecutionTrace({ mandateId }: { mandateId: number }) {
   const [executions, setExecutions] = useState<ExecutionRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -127,6 +151,12 @@ function ExecutionTrace({ mandateId }: { mandateId: number }) {
     let isMounted = true
 
     async function loadExecutions() {
+      if (useFixtures) {
+        setExecutions(fixtureExecutions(mandateId))
+        setIsLoading(false)
+        return
+      }
+
       try {
         const response = await fetch(`${apiBaseUrl}/mandates/${mandateId}/executions`)
         if (!response.ok) throw new Error('Failed to load executions')
@@ -194,6 +224,12 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
 
   async function attemptReuse() {
     setReuseState({ status: 'submitting', error: null })
+
+    if (useFixtures) {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      setReuseState({ status: 'idle', error: { code: 'mandate_already_spent', message: 'This mandate was already spent. One-time use is enforced on-chain and cannot be replayed.' } })
+      return
+    }
 
     const cartHash = keccak256(toBytes(JSON.stringify({ item: 'sticker', amountCents: 300 })))
     const request: AgentPayRequest = {
@@ -270,7 +306,7 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
   )
 }
 
-function MandateCard({ mandate, onTryReuse, onRevoked }: { mandate: MandateView; onTryReuse: (mandate: MandateView) => void; onRevoked: () => Promise<void> }) {
+function MandateCard({ mandate, onTryReuse, onRevoke }: { mandate: MandateView; onTryReuse: (mandate: MandateView) => void; onRevoke: (id: number) => Promise<void> }) {
   const isSpent = mandate.status === MandateStatus.Spent
   const isActive = mandate.status === MandateStatus.Active
   const merchant = mandate.merchantAllowlist.join(', ')
@@ -279,9 +315,7 @@ function MandateCard({ mandate, onTryReuse, onRevoked }: { mandate: MandateView;
   async function revokeMandate() {
     setIsRevoking(true)
     try {
-      const response = await fetch(`${apiBaseUrl}/mandates/${mandate.id}/revoke`, { method: 'POST' })
-      if (!response.ok) throw new Error('Failed to revoke mandate')
-      await onRevoked()
+      await onRevoke(mandate.id)
     } finally {
       setIsRevoking(false)
     }
@@ -373,7 +407,7 @@ function MandateCard({ mandate, onTryReuse, onRevoked }: { mandate: MandateView;
 }
 
 export default function DashboardPage() {
-  const { mandates, isLoading, refetchMandates } = useMandates()
+  const { mandates, isLoading, revokeMandate } = useMandates()
   const [reuseMandate, setReuseMandate] = useState<MandateView | null>(null)
   const sortedMandates = useMemo(() => mandates, [mandates])
   const closeReuseModal = useCallback(() => setReuseMandate(null), [])
@@ -406,7 +440,7 @@ export default function DashboardPage() {
       ) : sortedMandates.length > 0 ? (
         <section data-testid="mandate-list" className="grid gap-5">
           {sortedMandates.map((mandate) => (
-            <MandateCard key={mandate.id} mandate={mandate} onTryReuse={setReuseMandate} onRevoked={refetchMandates} />
+            <MandateCard key={mandate.id} mandate={mandate} onTryReuse={setReuseMandate} onRevoke={revokeMandate} />
           ))}
         </section>
       ) : (

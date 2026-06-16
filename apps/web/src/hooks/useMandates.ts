@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import type { MandateView } from '@agentpay/shared'
+import { MandateStatus, type MandateView } from '@agentpay/shared'
 import { useAccount } from 'wagmi'
 import { mandateFixtures } from '@/lib/fixtures'
 
@@ -43,6 +43,20 @@ export function useMandates() {
     }
   }, [address])
 
+  const revokeMandate = useCallback(
+    async (id: number) => {
+      if (process.env.NEXT_PUBLIC_USE_FIXTURES === '1') {
+        setMandates((current) => current.map((mandate) => (mandate.id === id ? { ...mandate, status: MandateStatus.Revoked } : mandate)))
+        return
+      }
+
+      const response = await fetch(`${apiBaseUrl}/mandates/${id}/revoke`, { method: 'POST' })
+      if (!response.ok) throw new Error('Failed to revoke mandate')
+      await refetchMandates()
+    },
+    [refetchMandates],
+  )
+
   useEffect(() => {
     setIsLoading(process.env.NEXT_PUBLIC_USE_FIXTURES !== '1' && Boolean(address))
     void refetchMandates()
@@ -56,5 +70,5 @@ export function useMandates() {
     }
   }, [address, refetchMandates])
 
-  return { mandates, isLoading, refetchMandates }
+  return { mandates, isLoading, refetchMandates, revokeMandate }
 }
