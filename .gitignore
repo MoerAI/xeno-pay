@@ -6,3 +6,4 @@ broadcast/
 .next
 *.db
 .omo/evidence
+.vercel
