@@ -2,11 +2,12 @@
 
 import type { CreateMandateRequest, CreateMandateResponse } from '@agentpay/shared'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TransactionReceipt } from 'viem'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccount, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
+import { apiBaseUrl } from '@/lib/api'
+import { formatCurrency, formatExpiry } from '@/lib/format'
+import { getOnchainMandateId } from '@/lib/onchain'
 
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
 const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const contractAddress = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS as `0x${string}` | undefined
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
@@ -55,21 +56,6 @@ type JsonCreateMandateResponse = Omit<CreateMandateResponse, 'contractCall'> & {
   }
 }
 
-function formatCurrency(cents: number) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100)
-}
-
-function formatExpiry(timestampSeconds: number) {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'UTC',
-    timeZoneName: 'short',
-  }).format(timestampSeconds * 1000)
-}
-
 function truncateHash(hash: `0x${string}`) {
   return `${hash.slice(0, 10)}...${hash.slice(-8)}`
 }
@@ -108,12 +94,6 @@ function buildFixtureCreateResponse(request: MandateTerms): CreateMandateRespons
       args: [agentArg, zeroAddress, policyHash, fakeTxHash, BigInt(request.maxAmountCents), BigInt(request.expiresAt)],
     },
   }
-}
-
-function getOnchainMandateId(receipt: TransactionReceipt | undefined, fallbackId: number) {
-  if (!receipt?.logs.length) return fallbackId
-
-  return fallbackId
 }
 
 function Notice({ tone, children }: { tone: 'blue' | 'amber' | 'red' | 'green'; children: React.ReactNode }) {
@@ -317,11 +297,22 @@ export default function NewMandatePage() {
     setStep('error')
   }, [receiptError, step])
 
-  const maxAmountCents = useMemo(() => Math.round((Number(maxAmountUsd) || 0) * 100), [maxAmountUsd])
+  const maxAmountCents = Math.round((Number(maxAmountUsd) || 0) * 100)
+
+  useEffect(() => {
+    if (!copied) return
+
+    const timeout = window.setTimeout(() => setCopied(null), 2000)
+    return () => window.clearTimeout(timeout)
+  }, [copied])
 
   async function copyToClipboard(value: string, target: 'token' | 'command') {
-    await navigator.clipboard.writeText(value)
-    setCopied(target)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(target)
+    } catch {
+      setCopied(null)
+    }
   }
 
   return (

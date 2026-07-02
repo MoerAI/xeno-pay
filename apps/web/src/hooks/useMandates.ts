@@ -1,74 +1,47 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import { MandateStatus, type MandateView } from '@agentpay/shared'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAccount } from 'wagmi'
+import { fetchMandates, revokeMandateRequest } from '@/lib/api'
 import { mandateFixtures } from '@/lib/fixtures'
 
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
+const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const pollIntervalMs = 5000
-
-type MandatesResponse = { mandates: MandateView[] } | MandateView[]
 
 export function useMandates() {
   const { address } = useAccount()
-  const [mandates, setMandates] = useState<MandateView[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const queryClient = useQueryClient()
+  const userAddress = address?.toLowerCase()
+  const queryKey = ['mandates', useFixtures ? 'fixtures' : userAddress ?? 'disconnected'] as const
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey,
+    queryFn: () => (useFixtures ? Promise.resolve(mandateFixtures) : fetchMandates(userAddress as string)),
+    enabled: useFixtures || Boolean(userAddress),
+    refetchInterval: useFixtures ? false : pollIntervalMs,
+    staleTime: useFixtures ? Infinity : 0,
+  })
 
   const refetchMandates = useCallback(async () => {
-    if (process.env.NEXT_PUBLIC_USE_FIXTURES === '1') {
-      setMandates(mandateFixtures)
-      setIsLoading(false)
-      return
-    }
-
-    if (!address) {
-      setMandates([])
-      setIsLoading(false)
-      return
-    }
-
-    const userAddress = address.toLowerCase()
-
-    try {
-      const response = await fetch(`${apiBaseUrl}/mandates?user=${userAddress}`)
-      if (!response.ok) throw new Error('Failed to load mandates')
-
-      const body = (await response.json()) as MandatesResponse
-      const nextMandates = Array.isArray(body) ? body : body.mandates
-      setMandates(nextMandates)
-    } catch {
-    } finally {
-      setIsLoading(false)
-    }
-  }, [address])
+    await refetch()
+  }, [refetch])
 
   const revokeMandate = useCallback(
     async (id: number) => {
-      if (process.env.NEXT_PUBLIC_USE_FIXTURES === '1') {
-        setMandates((current) => current.map((mandate) => (mandate.id === id ? { ...mandate, status: MandateStatus.Revoked } : mandate)))
+      if (useFixtures) {
+        queryClient.setQueryData<MandateView[]>(['mandates', 'fixtures'], (current) =>
+          (current ?? []).map((mandate) => (mandate.id === id ? { ...mandate, status: MandateStatus.Revoked } : mandate)),
+        )
         return
       }
 
-      const response = await fetch(`${apiBaseUrl}/mandates/${id}/revoke`, { method: 'POST' })
-      if (!response.ok) throw new Error('Failed to revoke mandate')
-      await refetchMandates()
+      await revokeMandateRequest(id)
+      await refetch()
     },
-    [refetchMandates],
+    [queryClient, refetch],
   )
 
-  useEffect(() => {
-    setIsLoading(process.env.NEXT_PUBLIC_USE_FIXTURES !== '1' && Boolean(address))
-    void refetchMandates()
-
-    if (process.env.NEXT_PUBLIC_USE_FIXTURES === '1' || !address) return
-
-    const interval = window.setInterval(() => void refetchMandates(), pollIntervalMs)
-
-    return () => {
-      window.clearInterval(interval)
-    }
-  }, [address, refetchMandates])
-
-  return { mandates, isLoading, refetchMandates, revokeMandate }
+  return { mandates: data ?? [], isLoading, isError, refetchMandates, revokeMandate }
 }

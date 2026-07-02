@@ -1,11 +1,14 @@
 'use client'
 
 import { MandateStatus, type AgentPayRequest, type ErrorBody, type MandateView } from '@agentpay/shared'
+import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { keccak256, toBytes } from 'viem'
 import { useMandates } from '@/hooks/useMandates'
+import { apiBaseUrl, fetchExecutions, type ExecutionRow } from '@/lib/api'
 import { mandateFixtures } from '@/lib/fixtures'
+import { formatCurrency, formatDate } from '@/lib/format'
 
 const statusLabels: Record<MandateStatus, string> = {
   [MandateStatus.None]: 'None',
@@ -26,49 +29,11 @@ const statusClasses: Record<MandateStatus, string> = {
 }
 
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
 const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const zeroHash = `0x${'00'.repeat(32)}` as `0x${string}`
 
-interface ExecutionRow {
-  id: number
-  mandate_id: number
-  amount_cents: number
-  currency: string
-  merchant_domain: string | null
-  status: string
-  error_code: string | null
-  provider_card_id: string | null
-  receipt_hash: `0x${string}` | null
-  onchain_tx_hash: `0x${string}` | null
-  created_at: number
-}
-
 type ReuseError = { code: string; message: string }
 type ReuseState = { status: 'idle' | 'submitting'; error: ReuseError | null }
-
-function formatCurrency(amountCents?: number) {
-  if (amountCents === undefined) return '—'
-
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-  }).format(amountCents / 100)
-}
-
-function formatDate(timestamp: number) {
-  const timestampMs = timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp
-
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'UTC',
-    timeZoneName: 'short',
-  }).format(timestampMs)
-}
 
 function truncateHash(hash: `0x${string}`) {
   return `${hash.slice(0, 8)}…${hash.slice(-6)}`
@@ -144,37 +109,15 @@ function fixtureExecutions(mandateId: number): ExecutionRow[] {
 }
 
 function ExecutionTrace({ mandateId }: { mandateId: number }) {
-  const [executions, setExecutions] = useState<ExecutionRow[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-
-  useEffect(() => {
-    let isMounted = true
-
-    async function loadExecutions() {
-      if (useFixtures) {
-        setExecutions(fixtureExecutions(mandateId))
-        setIsLoading(false)
-        return
-      }
-
-      try {
-        const response = await fetch(`${apiBaseUrl}/mandates/${mandateId}/executions`)
-        if (!response.ok) throw new Error('Failed to load executions')
-
-        const body = (await response.json()) as { executions: ExecutionRow[] }
-        if (isMounted) setExecutions(body.executions)
-      } catch {
-      } finally {
-        if (isMounted) setIsLoading(false)
-      }
-    }
-
-    void loadExecutions()
-
-    return () => {
-      isMounted = false
-    }
-  }, [mandateId])
+  const {
+    data: executions = [],
+    isLoading,
+    isError,
+  } = useQuery({
+    queryKey: ['executions', mandateId],
+    queryFn: () => (useFixtures ? Promise.resolve(fixtureExecutions(mandateId)) : fetchExecutions(mandateId)),
+    staleTime: useFixtures ? Infinity : 30_000,
+  })
 
   const latestExecution = executions[0]
   const policyState = latestExecution ? (latestExecution.error_code && !latestExecution.provider_card_id ? 'failed' : 'passed') : 'pending'
@@ -200,7 +143,12 @@ function ExecutionTrace({ mandateId }: { mandateId: number }) {
       </div>
 
       {isLoading ? <p className="mt-4 text-sm text-gray-500">Loading execution trace...</p> : null}
-      {!isLoading && !latestExecution ? <p className="mt-4 text-sm text-gray-500">No execution attempts yet.</p> : null}
+      {isError ? (
+        <p data-testid={`execution-trace-error-${mandateId}`} className="mt-4 text-sm text-red-300">
+          Could not load the execution trace. Check that the server is running.
+        </p>
+      ) : null}
+      {!isLoading && !isError && !latestExecution ? <p className="mt-4 text-sm text-gray-500">No execution attempts yet.</p> : null}
       {latestExecution ? (
         <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
           <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-3">
@@ -220,7 +168,38 @@ function ExecutionTrace({ mandateId }: { mandateId: number }) {
 function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () => void }) {
   const [capabilityToken, setCapabilityToken] = useState('')
   const [reuseState, setReuseState] = useState<ReuseState>({ status: 'idle', error: null })
+  const dialogRef = useRef<HTMLElement>(null)
+  const tokenInputRef = useRef<HTMLInputElement>(null)
   const isBlocked = reuseState.error?.code === 'mandate_already_spent'
+
+  useEffect(() => {
+    tokenInputRef.current?.focus()
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        onClose()
+        return
+      }
+
+      if (event.key !== 'Tab' || !dialogRef.current) return
+
+      const focusable = dialogRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]')
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (!first || !last) return
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
 
   async function attemptReuse() {
     setReuseState({ status: 'submitting', error: null })
@@ -252,19 +231,30 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
       })
       const body = (await response.json()) as Partial<ErrorBody>
 
-      setReuseState({ status: 'idle', error: body.error ?? { code: 'mandate_not_found', message: response.ok ? 'Payment unexpectedly approved' : 'Reuse attempt failed' } })
+      setReuseState({ status: 'idle', error: body.error ?? { code: 'unexpected_response', message: response.ok ? 'Payment unexpectedly approved' : 'Reuse attempt failed' } })
     } catch {
-      setReuseState({ status: 'idle', error: { code: 'mandate_not_found', message: 'Server unavailable. Check that the server is running.' } })
+      setReuseState({ status: 'idle', error: { code: 'network_error', message: 'Server unavailable. Check that the server is running.' } })
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/80 px-4 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <section className="w-full max-w-xl rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950 md:p-8">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/80 px-4 backdrop-blur-sm"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reuse-modal-title"
+        className="w-full max-w-xl rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950 md:p-8"
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">Reuse demo</p>
-            <h2 className="text-3xl font-bold tracking-tight text-white">Attempt reuse (Demo C)</h2>
+            <h2 id="reuse-modal-title" className="text-3xl font-bold tracking-tight text-white">Attempt reuse (Demo C)</h2>
             <p className="text-sm leading-relaxed text-gray-400">
               Paste the capability token to attempt reusing this spent mandate. This will demonstrate the reuse-block guarantee.
             </p>
@@ -276,6 +266,7 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
 
         <div className="mt-6 space-y-4">
           <input
+            ref={tokenInputRef}
             data-testid="reuse-token-input"
             value={capabilityToken}
             onChange={(event) => setCapabilityToken(event.target.value)}
@@ -407,9 +398,8 @@ function MandateCard({ mandate, onTryReuse, onRevoke }: { mandate: MandateView; 
 }
 
 export default function DashboardPage() {
-  const { mandates, isLoading, revokeMandate } = useMandates()
+  const { mandates, isLoading, isError, revokeMandate } = useMandates()
   const [reuseMandate, setReuseMandate] = useState<MandateView | null>(null)
-  const sortedMandates = useMemo(() => mandates, [mandates])
   const closeReuseModal = useCallback(() => setReuseMandate(null), [])
 
   return (
@@ -435,15 +425,21 @@ export default function DashboardPage() {
         </Link>
       </section>
 
+      {isError ? (
+        <div data-testid="mandates-error" className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
+          Could not load mandates. Check that the server is running — retrying automatically.
+        </div>
+      ) : null}
+
       {isLoading ? (
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-8 text-center text-gray-400">Loading mandates…</div>
-      ) : sortedMandates.length > 0 ? (
+      ) : mandates.length > 0 ? (
         <section data-testid="mandate-list" className="grid gap-5">
-          {sortedMandates.map((mandate) => (
+          {mandates.map((mandate) => (
             <MandateCard key={mandate.id} mandate={mandate} onTryReuse={setReuseMandate} onRevoke={revokeMandate} />
           ))}
         </section>
-      ) : (
+      ) : isError ? null : (
         <section className="rounded-xl border border-gray-800 bg-gray-900 p-10 text-center">
           <h2 className="text-2xl font-bold text-white">No mandates yet — create your first one</h2>
           <p className="mx-auto mt-3 max-w-lg text-gray-400">
