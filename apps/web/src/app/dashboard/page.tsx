@@ -20,12 +20,12 @@ const statusLabels: Record<MandateStatus, string> = {
 }
 
 const statusClasses: Record<MandateStatus, string> = {
-  [MandateStatus.None]: 'bg-status-none/20 text-gray-400 border-status-none/30',
+  [MandateStatus.None]: 'bg-status-none/20 text-ink-muted border-status-none/30',
   [MandateStatus.Active]: 'bg-status-active/20 text-status-active border-status-active/30',
-  [MandateStatus.Spent]: 'bg-status-spent/20 text-status-spent border-status-spent/30',
-  [MandateStatus.Revoked]: 'bg-status-revoked/20 text-status-revoked border-status-revoked/30',
-  [MandateStatus.Expired]: 'bg-status-expired/20 text-status-expired border-status-expired/30',
-  [MandateStatus.Failed]: 'bg-status-failed/20 text-status-failed border-status-failed/30',
+  [MandateStatus.Spent]: 'bg-status-spent/20 text-blue-300 border-status-spent/30',
+  [MandateStatus.Revoked]: 'bg-status-revoked/20 text-red-300 border-status-revoked/30',
+  [MandateStatus.Expired]: 'bg-status-expired/20 text-ink-muted border-status-expired/30',
+  [MandateStatus.Failed]: 'bg-status-failed/20 text-red-300 border-status-failed/30',
 }
 
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
@@ -42,7 +42,7 @@ function truncateHash(hash: `0x${string}`) {
 function ExplorerLink({ hash, testId, label }: { hash?: `0x${string}`; testId: string; label: string }) {
   if (!hash) {
     return (
-      <span className="text-sm text-gray-600" data-testid={testId}>
+      <span className="text-sm text-ink-muted" data-testid={testId}>
         {label}: pending
       </span>
     )
@@ -54,7 +54,7 @@ function ExplorerLink({ hash, testId, label }: { hash?: `0x${string}`; testId: s
       target="_blank"
       rel="noreferrer"
       data-testid={testId}
-      className="text-sm text-blue-400 hover:text-blue-300 transition-colors"
+      className="text-sm text-brand-text hover:text-brand-emphasis transition-colors"
     >
       {label}: {truncateHash(hash)}
     </a>
@@ -64,8 +64,8 @@ function ExplorerLink({ hash, testId, label }: { hash?: `0x${string}`; testId: s
 function DetailItem({ label, value }: { label: string; value: string }) {
   return (
     <div className="space-y-1">
-      <dt className="text-xs uppercase tracking-[0.18em] text-gray-500">{label}</dt>
-      <dd className="text-sm font-medium text-gray-100">{value}</dd>
+      <dt className="text-xs uppercase tracking-label text-ink-muted">{label}</dt>
+      <dd className="text-sm font-medium text-ink-secondary">{value}</dd>
     </div>
   )
 }
@@ -76,7 +76,7 @@ function isUsableHash(hash: `0x${string}` | null | undefined) {
 
 function TraceStep({ label, state }: { label: string; state: 'passed' | 'failed' | 'pending' }) {
   const icon = state === 'passed' ? '✓' : state === 'failed' ? '×' : '–'
-  const classes = state === 'passed' ? 'border-green-500/30 bg-green-500/10 text-green-300' : state === 'failed' ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-gray-700 bg-gray-950/70 text-gray-500'
+  const classes = state === 'passed' ? 'border-green-500/30 bg-green-500/10 text-green-300' : state === 'failed' ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-line-strong bg-surface/70 text-ink-muted'
 
   return (
     <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${classes}`}>
@@ -126,13 +126,13 @@ function ExecutionTrace({ mandateId }: { mandateId: number }) {
   const receiptState = isUsableHash(latestExecution?.onchain_tx_hash) ? 'passed' : latestExecution?.status === 'approved' ? 'failed' : 'pending'
 
   return (
-    <section data-testid={`execution-trace-${mandateId}`} className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+    <section data-testid={`execution-trace-${mandateId}`} className="rounded-lg border border-line bg-surface/70 p-4">
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
         <div>
-          <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-gray-400">Execution trace</h3>
-          <p className="mt-1 text-sm text-gray-500">Latest payment attempt through policy, card issuance, payment, and receipt.</p>
+          <h3 className="text-sm font-semibold uppercase tracking-label text-ink-secondary">Execution trace</h3>
+          <p className="mt-1 text-sm text-ink-muted">Latest payment attempt through policy, card issuance, payment, and receipt.</p>
         </div>
-        {latestExecution ? <span className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">{latestExecution.status}</span> : null}
+        {latestExecution ? <span className="text-xs font-semibold uppercase tracking-label text-brand-emphasis">{latestExecution.status}</span> : null}
       </div>
 
       <div className="mt-4 grid gap-3 md:grid-cols-4">
@@ -142,22 +142,22 @@ function ExecutionTrace({ mandateId }: { mandateId: number }) {
         <TraceStep label="On-chain receipt" state={receiptState} />
       </div>
 
-      {isLoading ? <p className="mt-4 text-sm text-gray-500">Loading execution trace...</p> : null}
+      {isLoading ? <p className="mt-4 text-sm text-ink-muted">Loading execution trace...</p> : null}
       {isError ? (
         <p data-testid={`execution-trace-error-${mandateId}`} className="mt-4 text-sm text-red-300">
           Could not load the execution trace. Check that the server is running.
         </p>
       ) : null}
-      {!isLoading && !isError && !latestExecution ? <p className="mt-4 text-sm text-gray-500">No execution attempts yet.</p> : null}
+      {!isLoading && !isError && !latestExecution ? <p className="mt-4 text-sm text-ink-muted">No execution attempts yet.</p> : null}
       {latestExecution ? (
         <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
-          <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-3">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Receipt hash</p>
-            <p className="mt-1 break-all font-mono text-gray-200">{latestExecution.receipt_hash ?? 'pending'}</p>
+          <div className="rounded-lg border border-line bg-surface/70 p-3">
+            <p className="text-xs uppercase tracking-label text-ink-muted">Receipt hash</p>
+            <p className="mt-1 break-all font-mono text-ink leading-relaxed">{latestExecution.receipt_hash ?? 'pending'}</p>
           </div>
-          <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-3">
-            <p className="text-xs uppercase tracking-[0.18em] text-gray-500">Tx hash</p>
-            <p className="mt-1 break-all font-mono text-gray-200">{latestExecution.onchain_tx_hash ?? 'pending'}</p>
+          <div className="rounded-lg border border-line bg-surface/70 p-3">
+            <p className="text-xs uppercase tracking-label text-ink-muted">Tx hash</p>
+            <p className="mt-1 break-all font-mono text-ink leading-relaxed">{latestExecution.onchain_tx_hash ?? 'pending'}</p>
           </div>
         </div>
       ) : null}
@@ -249,13 +249,13 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
         role="dialog"
         aria-modal="true"
         aria-labelledby="reuse-modal-title"
-        className="w-full max-w-xl rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950 md:p-8"
+        className="w-full max-w-xl rounded-xl border border-line bg-surface-raised p-6 shadow-2xl shadow-gray-950 md:p-8"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">Reuse demo</p>
+            <p className="text-xs font-semibold uppercase tracking-label text-brand-text">Reuse demo</p>
             <h2 id="reuse-modal-title" className="text-3xl font-bold tracking-tight text-white">Attempt reuse (Demo C)</h2>
-            <p className="text-sm leading-relaxed text-gray-400">
+            <p className="text-sm leading-relaxed text-ink-secondary">
               Paste the capability token to attempt reusing this spent mandate. This will demonstrate the reuse-block guarantee.
             </p>
           </div>
@@ -271,14 +271,14 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
             value={capabilityToken}
             onChange={(event) => setCapabilityToken(event.target.value)}
             placeholder="Paste capability token..."
-            className="w-full rounded-lg border border-gray-700 bg-gray-950 px-4 py-3 font-mono text-sm text-white outline-none transition-colors placeholder:text-gray-600 focus:border-blue-500"
+            className="w-full rounded-lg border border-gray-700 bg-surface px-4 py-3 font-mono text-sm text-white outline-none transition-colors placeholder:text-ink-muted focus:border-blue-500"
           />
           <button
             type="button"
             data-testid="attempt-reuse"
             disabled={reuseState.status === 'submitting' || capabilityToken.length === 0}
             onClick={() => void attemptReuse()}
-            className="inline-flex w-full items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center rounded-lg bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             {reuseState.status === 'submitting' ? 'Attempting payment...' : 'Attempt payment'}
           </button>
@@ -287,7 +287,7 @@ function ReuseModal({ mandate, onClose }: { mandate: MandateView; onClose: () =>
         {isBlocked ? <div className="mt-5 rounded-lg border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm font-semibold text-green-300">Reuse blocked ✓</div> : null}
         {reuseState.error ? (
           <div data-testid="reuse-error" className="mt-5 rounded-lg border border-red-500/30 bg-red-500/10 p-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-300">Server declined reuse</p>
+            <p className="text-xs font-semibold uppercase tracking-label text-red-300">Server declined reuse</p>
             <p className="mt-2 font-mono text-lg font-bold text-white">{reuseState.error.code}</p>
             <p className="mt-1 text-sm text-red-200">{reuseState.error.message}</p>
           </div>
@@ -315,14 +315,14 @@ function MandateCard({ mandate, onTryReuse, onRevoke }: { mandate: MandateView; 
   return (
     <article
       data-testid={`mandate-card-${mandate.id}`}
-      className="bg-gray-900 border border-gray-800 rounded-xl p-6 space-y-6 shadow-2xl shadow-gray-950/40"
+      className="bg-surface-raised border border-line rounded-xl p-6 space-y-6 shadow-2xl shadow-gray-950/40"
     >
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
             <span
               data-testid="status-badge"
-              className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] ${statusClasses[mandate.status]}`}
+              className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-label ${statusClasses[mandate.status]}`}
             >
               {statusLabels[mandate.status]}
             </span>
@@ -334,7 +334,7 @@ function MandateCard({ mandate, onTryReuse, onRevoke }: { mandate: MandateView; 
           </div>
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-white">{merchant}</h2>
-            <p className="mt-1 text-sm text-gray-400">Authorized for {mandate.agentId}</p>
+            <p className="mt-1 text-sm text-ink-secondary">Authorized for {mandate.agentId}</p>
           </div>
         </div>
 
@@ -364,30 +364,30 @@ function MandateCard({ mandate, onTryReuse, onRevoke }: { mandate: MandateView; 
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
-          <dt className="text-xs uppercase tracking-[0.18em] text-gray-500">Allowed</dt>
-          <dd className="mt-2 text-2xl font-bold text-white">{formatCurrency(mandate.maxAmountCents)}</dd>
+        <div className="rounded-lg border border-line bg-surface/70 p-4">
+          <dt className="text-xs uppercase tracking-label text-ink-muted">Allowed</dt>
+          <dd className="mt-2 text-2xl font-bold text-ink">{formatCurrency(mandate.maxAmountCents)}</dd>
         </div>
-        <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
-          <dt className="text-xs uppercase tracking-[0.18em] text-gray-500">Actual</dt>
-          <dd className={`mt-2 text-2xl font-bold ${isSpent ? 'text-blue-300' : 'text-white'}`}>
+        <div className="rounded-lg border border-line bg-surface/70 p-4">
+          <dt className="text-xs uppercase tracking-label text-ink-muted">Actual</dt>
+          <dd className={`mt-2 text-2xl font-bold ${isSpent ? 'text-brand-emphasis' : 'text-ink'}`}>
             {formatCurrency(mandate.actualAmountCents)}
           </dd>
         </div>
-        <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4 md:col-span-2">
-          <dt className="text-xs uppercase tracking-[0.18em] text-gray-500">Masked payment</dt>
-          <dd className="mt-2 font-mono text-lg font-semibold text-gray-100">{mandate.maskedPayment ?? 'Not issued'}</dd>
+        <div className="rounded-lg border border-line bg-surface/70 p-4 md:col-span-2">
+          <dt className="text-xs uppercase tracking-label text-ink-muted">Masked payment</dt>
+          <dd className="mt-2 font-mono text-lg font-semibold text-ink">{mandate.maskedPayment ?? 'Not issued'}</dd>
         </div>
       </div>
 
-      <dl className="grid gap-4 border-t border-gray-800 pt-5 md:grid-cols-2 lg:grid-cols-4">
+      <dl className="grid gap-4 border-t border-line pt-5 md:grid-cols-2 lg:grid-cols-4">
         <DetailItem label="Merchant" value={merchant} />
         <DetailItem label="Agent ID" value={mandate.agentId} />
         <DetailItem label="Created" value={formatDate(mandate.createdAt)} />
         <DetailItem label="Expires" value={formatDate(mandate.expiresAt)} />
       </dl>
 
-      <div className="flex flex-col gap-2 border-t border-gray-800 pt-5 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-2 border-t border-line pt-5 md:flex-row md:items-center md:justify-between">
         <ExplorerLink hash={mandate.createdTxHash} testId="tx-link-create" label="Create tx" />
         <ExplorerLink hash={mandate.spentTxHash} testId="tx-link-spent" label="Spent tx" />
       </div>
@@ -403,7 +403,7 @@ export default function DashboardPage() {
   const closeReuseModal = useCallback(() => setReuseMandate(null), [])
 
   return (
-    <div data-testid="dashboard-page" className="space-y-8">
+    <div data-testid="dashboard-page" className="space-y-section">
       <section className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-3xl space-y-4">
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-500/10 px-4 py-1.5 text-sm font-medium text-blue-400">
@@ -412,14 +412,14 @@ export default function DashboardPage() {
           </div>
           <div className="space-y-3">
             <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">One-time payment receipts</h1>
-            <p className="text-lg leading-relaxed text-gray-400">
+            <p className="text-lg leading-relaxed text-ink-secondary">
               Every mandate shows its chain record, spend state, and masked payment. Once a mandate is spent, reuse is visibly blocked.
             </p>
           </div>
         </div>
         <Link
           href="/mandates/new"
-          className="inline-flex items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400"
+          className="inline-flex items-center justify-center rounded-lg bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-brand-hover"
         >
           Create mandate
         </Link>
@@ -432,22 +432,22 @@ export default function DashboardPage() {
       ) : null}
 
       {isLoading ? (
-        <div className="rounded-xl border border-gray-800 bg-gray-900 p-8 text-center text-gray-400">Loading mandates…</div>
+        <div className="rounded-xl border border-line bg-surface-raised p-8 text-center text-ink-secondary">Loading mandates…</div>
       ) : mandates.length > 0 ? (
-        <section data-testid="mandate-list" className="grid gap-5">
+        <section data-testid="mandate-list" className="grid gap-group">
           {mandates.map((mandate) => (
             <MandateCard key={mandate.id} mandate={mandate} onTryReuse={setReuseMandate} onRevoke={revokeMandate} />
           ))}
         </section>
       ) : isError ? null : (
-        <section className="rounded-xl border border-gray-800 bg-gray-900 p-10 text-center">
+        <section className="rounded-xl border border-line bg-surface-raised p-10 text-center">
           <h2 className="text-2xl font-bold text-white">No mandates yet — create your first one</h2>
-          <p className="mx-auto mt-3 max-w-lg text-gray-400">
+          <p className="mx-auto mt-3 max-w-lg text-ink-secondary">
             Create a one-time guarantee for an AI agent, then return here to audit the receipt lifecycle.
           </p>
           <Link
             href="/mandates/new"
-            className="mt-6 inline-flex items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400"
+            className="mt-6 inline-flex items-center justify-center rounded-lg bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-brand-hover"
           >
             Create mandate
           </Link>
