@@ -13,14 +13,14 @@ export default function HomePage() {
           <br />
           <span className="text-blue-400">for AI Agents</span>
         </h1>
-        <p className="text-xl text-gray-400 leading-relaxed">
+        <p className="text-xl text-ink-secondary leading-relaxed">
           Grant AI agents one-time payment authority on Mantle. Your card details stay hidden — agents never see them.
         </p>
       </div>
 
-      <div data-testid="trust-copy" className="bg-gray-900 border border-gray-800 rounded-xl p-6 max-w-lg text-left space-y-3">
+      <div data-testid="trust-copy" className="bg-surface-raised border border-line rounded-xl p-6 max-w-lg text-left space-y-3">
         <h3 className="font-semibold text-white">How it works</h3>
-        <ul className="space-y-2 text-sm text-gray-400">
+        <ul className="space-y-2 text-sm text-ink-secondary">
           <li className="flex items-start gap-2">
             <span className="text-green-400 mt-0.5">✓</span>
             <span>Your card is stored by the issuer, not by AgentPay. Agents never see it.</span>
@@ -44,7 +44,7 @@ export default function HomePage() {
         <Link
           href="/mandates/new"
           data-testid="create-mandate-cta"
-          className="bg-blue-500 hover:bg-blue-400 text-white font-semibold px-8 py-3 rounded-lg transition-colors"
+          className="bg-brand hover:bg-brand-hover text-white font-semibold px-8 py-3 rounded-lg transition-colors"
         >
           Create Mandate
         </Link>

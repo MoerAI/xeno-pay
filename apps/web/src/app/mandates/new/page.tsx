@@ -2,11 +2,12 @@
 
 import type { CreateMandateRequest, CreateMandateResponse } from '@agentpay/shared'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TransactionReceipt } from 'viem'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccount, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
+import { apiBaseUrl } from '@/lib/api'
+import { formatCurrency, formatExpiry } from '@/lib/format'
+import { getOnchainMandateId } from '@/lib/onchain'
 
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4242'
 const useFixtures = process.env.NEXT_PUBLIC_USE_FIXTURES === '1'
 const contractAddress = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS as `0x${string}` | undefined
 const mantleExplorerBaseUrl = 'https://sepolia.mantlescan.xyz/tx/'
@@ -55,21 +56,6 @@ type JsonCreateMandateResponse = Omit<CreateMandateResponse, 'contractCall'> & {
   }
 }
 
-function formatCurrency(cents: number) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100)
-}
-
-function formatExpiry(timestampSeconds: number) {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'UTC',
-    timeZoneName: 'short',
-  }).format(timestampSeconds * 1000)
-}
-
 function truncateHash(hash: `0x${string}`) {
   return `${hash.slice(0, 10)}...${hash.slice(-8)}`
 }
@@ -110,12 +96,6 @@ function buildFixtureCreateResponse(request: MandateTerms): CreateMandateRespons
   }
 }
 
-function getOnchainMandateId(receipt: TransactionReceipt | undefined, fallbackId: number) {
-  if (!receipt?.logs.length) return fallbackId
-
-  return fallbackId
-}
-
 function Notice({ tone, children }: { tone: 'blue' | 'amber' | 'red' | 'green'; children: React.ReactNode }) {
   const classes = {
     blue: 'border-blue-500/20 bg-blue-500/10 text-blue-300',
@@ -129,10 +109,60 @@ function Notice({ tone, children }: { tone: 'blue' | 'amber' | 'red' | 'green'; 
 
 function DetailItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
-      <dt className="text-xs uppercase tracking-[0.18em] text-gray-500">{label}</dt>
-      <dd className="mt-2 break-words text-sm font-medium text-gray-100">{value}</dd>
+    <div className="rounded-lg border border-line bg-surface/70 p-4">
+      <dt className="text-xs uppercase tracking-label text-ink-muted">{label}</dt>
+      <dd className="mt-2 break-words text-sm font-medium text-ink">{value}</dd>
     </div>
+  )
+}
+
+const flowSteps = [
+  { n: 1, label: 'Form' },
+  { n: 2, label: 'Review' },
+  { n: 3, label: 'Sign' },
+  { n: 4, label: 'Done' },
+] as const
+
+function FlowSteps({ step }: { step: FlowStep }) {
+  const activeN = step === 'form' ? 1 : step === 'review' ? 2 : step === 'signing' || step === 'confirming' ? 3 : step === 'success' ? 4 : null
+  const isPaused = activeN === null
+
+  return (
+    <nav aria-label="Mandate creation steps" className="rounded-xl border border-line bg-surface-raised p-4 shadow-2xl shadow-gray-950/30">
+      <div className="mb-3 flex flex-wrap items-center gap-inline text-xs font-semibold uppercase tracking-label text-ink-muted">
+        <span>Mandate steps</span>
+        {isPaused ? <span className="text-amber-300">· paused</span> : null}
+      </div>
+      <ol className="grid gap-stack md:grid-cols-4">
+        {flowSteps.map((item) => {
+          const isCompleted = activeN !== null && item.n < activeN
+          const isCurrent = activeN === item.n
+          const stateWord = isCompleted ? 'done' : isCurrent ? 'current' : 'next'
+
+          return (
+            <li
+              key={item.n}
+              aria-current={isCurrent ? 'step' : undefined}
+              className={`flex items-center gap-inline rounded-lg border p-3 ${
+                isCurrent ? 'border-brand bg-surface text-ink' : isCompleted ? 'border-line bg-surface/70 text-ink' : 'border-line bg-surface/70 text-ink-muted'
+              }`}
+            >
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold ${
+                  isCompleted ? 'border-brand bg-brand text-white' : isCurrent ? 'border-brand text-ink' : 'border-line text-ink-muted'
+                }`}
+              >
+                {isCompleted ? '✓' : item.n}
+              </span>
+              <span className="min-w-0">
+                <span className={`block text-sm font-semibold ${isCurrent || isCompleted ? 'text-ink' : 'text-ink-muted'}`}>{item.label}</span>
+                <span className={`block text-xs uppercase tracking-label ${isCurrent ? 'text-brand-text' : isCompleted ? 'text-ink-secondary' : 'text-ink-muted'}`}>{stateWord}</span>
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
   )
 }
 
@@ -150,6 +180,9 @@ export default function NewMandatePage() {
   const [createResponse, setCreateResponse] = useState<CreateMandateResponse | null>(null)
   const [confirmedMandate, setConfirmedMandate] = useState<ConfirmedMandate | null>(null)
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>()
+  // Parsed from the MandateCreated receipt log and kept so confirmation retries resend
+  // the real contract id; the contract's global counter can diverge from the draft id.
+  const [onchainMandateId, setOnchainMandateId] = useState<number | null>(null)
   const [errorState, setErrorState] = useState<ErrorState | null>(null)
   const [copied, setCopied] = useState<'token' | 'command' | null>(null)
   const hasConfirmedRef = useRef(false)
@@ -277,6 +310,7 @@ export default function NewMandatePage() {
     if (!createResponse) return
 
     hasConfirmedRef.current = false
+    setOnchainMandateId(null)
     setErrorState(null)
 
     if (isDemoMode || useFixtures) {
@@ -307,7 +341,9 @@ export default function NewMandatePage() {
     if (!createResponse || !txHash || !receipt || hasConfirmedRef.current) return
 
     hasConfirmedRef.current = true
-    void confirmMandate(createResponse, txHash, getOnchainMandateId(receipt, createResponse.mandateDraftId))
+    const parsedMandateId = getOnchainMandateId(receipt, createResponse.mandateDraftId)
+    setOnchainMandateId(parsedMandateId)
+    void confirmMandate(createResponse, txHash, parsedMandateId)
   }, [confirmMandate, createResponse, receipt, txHash])
 
   useEffect(() => {
@@ -317,32 +353,45 @@ export default function NewMandatePage() {
     setStep('error')
   }, [receiptError, step])
 
-  const maxAmountCents = useMemo(() => Math.round((Number(maxAmountUsd) || 0) * 100), [maxAmountUsd])
+  const maxAmountCents = Math.round((Number(maxAmountUsd) || 0) * 100)
+
+  useEffect(() => {
+    if (!copied) return
+
+    const timeout = window.setTimeout(() => setCopied(null), 2000)
+    return () => window.clearTimeout(timeout)
+  }, [copied])
 
   async function copyToClipboard(value: string, target: 'token' | 'command') {
-    await navigator.clipboard.writeText(value)
-    setCopied(target)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(target)
+    } catch {
+      setCopied(null)
+    }
   }
 
   return (
     <div data-testid="new-mandate-page" className="mx-auto max-w-4xl space-y-8">
       <section className="space-y-4">
-        <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-500/10 px-4 py-1.5 text-sm font-medium text-blue-400">
+        <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/20 bg-blue-500/10 px-4 py-1.5 text-sm font-medium text-brand-text">
           <span className="h-2 w-2 rounded-full bg-blue-400" />
           Create on Mantle Sepolia
         </div>
         <div className="space-y-3">
           <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">Create payment mandate</h1>
-          <p className="max-w-2xl text-lg leading-relaxed text-gray-400">
+          <p className="max-w-2xl text-lg leading-relaxed text-ink-secondary">
             Grant a single agent a capped, merchant-scoped payment authority. Your capability token appears only after confirmation.
           </p>
         </div>
       </section>
 
+      <FlowSteps step={step} />
+
       {step === 'form' ? (
         <form
           data-testid="mandate-form"
-          className="rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950/40 md:p-8"
+          className="rounded-xl border border-line bg-surface-raised p-6 shadow-2xl shadow-gray-950/40 md:p-8"
           onSubmit={(event) => {
             event.preventDefault()
             void submitMandate()
@@ -355,7 +404,7 @@ export default function NewMandatePage() {
                 <select
                   value={agentId}
                   onChange={(event) => setAgentId(event.target.value)}
-                  className="w-full rounded-lg border border-gray-700 bg-gray-950 px-4 py-3 text-white outline-none transition-colors focus:border-blue-500"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-4 py-3 text-ink outline-none transition-colors focus:border-brand"
                 >
                   {agentOptions.map((option) => (
                     <option key={option.address} value={option.address}>
@@ -375,8 +424,8 @@ export default function NewMandatePage() {
                       onClick={() => setExpirySeconds(option.seconds)}
                       className={`rounded-lg border px-3 py-3 text-sm font-semibold transition-colors ${
                         expirySeconds === option.seconds
-                          ? 'border-blue-500 bg-blue-500 text-white'
-                          : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-600'
+                          ? 'border-brand bg-brand text-white'
+                          : 'border-line-strong bg-surface text-ink-secondary hover:border-ink-muted'
                       }`}
                     >
                       {option.label}
@@ -389,7 +438,7 @@ export default function NewMandatePage() {
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-semibold text-gray-200">Max amount</span>
-                <span className="text-xs uppercase tracking-[0.18em] text-gray-500">USD</span>
+                <span className="text-xs uppercase tracking-label text-ink-muted">USD</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {amountPresets.map((preset) => (
@@ -399,8 +448,8 @@ export default function NewMandatePage() {
                     onClick={() => setMaxAmountUsd(preset)}
                     className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
                       maxAmountUsd === preset
-                        ? 'border-blue-500 bg-blue-500 text-white'
-                        : 'border-gray-700 bg-gray-950 text-gray-300 hover:border-gray-600'
+                        ? 'border-brand bg-brand text-white'
+                        : 'border-line-strong bg-surface text-ink-secondary hover:border-ink-muted'
                     }`}
                   >
                     ${preset}
@@ -408,13 +457,13 @@ export default function NewMandatePage() {
                 ))}
               </div>
               <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">$</span>
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-muted">$</span>
                 <input
                   data-testid="max-amount-input"
                   value={maxAmountUsd}
                   onChange={(event) => setMaxAmountUsd(event.target.value)}
                   inputMode="decimal"
-                  className="w-full rounded-lg border border-gray-700 bg-gray-950 py-3 pl-8 pr-4 text-white outline-none transition-colors focus:border-blue-500"
+                  className="w-full rounded-lg border border-line-strong bg-surface py-3 pl-8 pr-4 text-ink outline-none transition-colors focus:border-brand"
                   aria-label="Max amount in USD"
                 />
               </div>
@@ -422,7 +471,7 @@ export default function NewMandatePage() {
 
             <div className="space-y-3">
               <span className="text-sm font-semibold text-gray-200">Merchant allowlist</span>
-              <div className="flex flex-wrap gap-2 rounded-lg border border-gray-700 bg-gray-950 p-3">
+              <div className="flex flex-wrap gap-2 rounded-lg border border-line-strong bg-surface p-3">
                 {merchantAllowlist.map((merchant) => (
                   <span key={merchant} className="inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-sm text-blue-300">
                     {merchant}
@@ -446,11 +495,11 @@ export default function NewMandatePage() {
                     }
                   }}
                   placeholder="merchant.example.com"
-                  className="min-w-48 flex-1 bg-transparent px-1 py-1.5 text-sm text-white outline-none placeholder:text-gray-600"
+                  className="min-w-48 flex-1 bg-transparent px-1 py-1.5 text-sm text-ink outline-none placeholder:text-ink-muted"
                   aria-label="Add merchant domain"
                 />
               </div>
-              <button type="button" onClick={addMerchant} className="text-sm font-medium text-blue-400 transition-colors hover:text-blue-300">
+              <button type="button" onClick={addMerchant} className="text-sm font-medium text-brand-text transition-colors hover:text-brand-emphasis">
                 Add merchant
               </button>
             </div>
@@ -458,12 +507,12 @@ export default function NewMandatePage() {
             {!address && !useFixtures ? <Notice tone="amber">Connect a wallet before signing. The form can still create a demo draft for API checks.</Notice> : null}
             {formError ? <Notice tone="red">{formError}</Notice> : null}
 
-            <div className="flex flex-col gap-4 border-t border-gray-800 pt-6 md:flex-row md:items-center md:justify-between">
-              <p className="text-sm text-gray-500">Policy preview: {formatCurrency(maxAmountCents)} for {merchantAllowlist.join(', ') || 'no merchants yet'}</p>
+            <div className="flex flex-col gap-4 border-t border-line pt-6 md:flex-row md:items-center md:justify-between">
+              <p className="text-sm text-ink-muted">Policy preview: {formatCurrency(maxAmountCents)} for {merchantAllowlist.join(', ') || 'no merchants yet'}</p>
               <button
                 data-testid="submit-mandate"
                 type="submit"
-                className="inline-flex items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400"
+                className="inline-flex items-center justify-center rounded-lg bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-brand-hover"
               >
                 Create draft
               </button>
@@ -473,18 +522,18 @@ export default function NewMandatePage() {
       ) : null}
 
       {step === 'review' && createResponse && draftRequest ? (
-        <section className="rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950/40 md:p-8">
+        <section className="rounded-xl border border-line bg-surface-raised p-6 shadow-2xl shadow-gray-950/40 md:p-8">
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">Review policy</p>
+              <p className="text-xs font-semibold uppercase tracking-label text-brand-text">Review policy</p>
               <h2 className="text-3xl font-bold tracking-tight text-white">Ready for wallet signature</h2>
-              <p className="text-gray-400">Authorize {draftRequest.agentId} to spend up to {formatCurrency(draftRequest.maxAmountCents)} at approved merchants.</p>
+              <p className="text-ink-secondary">Authorize {draftRequest.agentId} to spend up to {formatCurrency(draftRequest.maxAmountCents)} at approved merchants.</p>
             </div>
             <button
               data-testid="sign-tx"
               type="button"
               onClick={() => void signMandate()}
-              className="inline-flex items-center justify-center rounded-lg bg-blue-500 px-6 py-3 font-semibold text-white transition-colors hover:bg-blue-400"
+              className="inline-flex items-center justify-center rounded-lg bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-brand-hover"
             >
               Sign transaction
             </button>
@@ -505,53 +554,53 @@ export default function NewMandatePage() {
       ) : null}
 
       {step === 'signing' ? (
-        <section className="rounded-xl border border-gray-800 bg-gray-900 p-10 text-center shadow-2xl shadow-gray-950/40">
+        <section className="rounded-xl border border-line bg-surface-raised p-10 text-center shadow-2xl shadow-gray-950/40">
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
           <h2 className="mt-5 text-2xl font-bold text-white">Waiting for confirmation...</h2>
-          <p className="mt-2 text-gray-400">Keep your wallet open while Mantle Sepolia confirms the transaction.</p>
+          <p className="mt-2 text-ink-secondary">Keep your wallet open while Mantle Sepolia confirms the transaction.</p>
         </section>
       ) : null}
 
       {step === 'confirming' ? (
-        <section className="rounded-xl border border-gray-800 bg-gray-900 p-10 text-center shadow-2xl shadow-gray-950/40">
+        <section className="rounded-xl border border-line bg-surface-raised p-10 text-center shadow-2xl shadow-gray-950/40">
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
           <h2 className="mt-5 text-2xl font-bold text-white">Waiting for confirmation...</h2>
-          <p className="mt-2 text-gray-400">Registering the transaction with AgentPay and preparing the one-time capability token.</p>
+          <p className="mt-2 text-ink-secondary">Registering the transaction with AgentPay and preparing the one-time capability token.</p>
         </section>
       ) : null}
 
       {step === 'success' && confirmedMandate ? (
-        <section data-testid="success-panel" className="rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-2xl shadow-gray-950/40 md:p-8">
+        <section data-testid="success-panel" className="rounded-xl border border-line bg-surface-raised p-6 shadow-2xl shadow-gray-950/40 md:p-8">
           <div className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-green-400">Mandate confirmed</p>
+            <p className="text-xs font-semibold uppercase tracking-label text-green-400">Mandate confirmed</p>
             <h2 className="text-4xl font-bold tracking-tight text-white">Mandate #{confirmedMandate.mandateId}</h2>
-            <p className="text-gray-400">Your agent can now execute exactly one scoped payment.</p>
+            <p className="text-ink-secondary">Your agent can now execute exactly one scoped payment.</p>
           </div>
 
           <div className="mt-6 space-y-4">
             <Notice tone="amber">⚠️ Shown once - copy now. This token cannot be recovered.</Notice>
-            <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+            <div className="rounded-lg border border-line bg-surface/70 p-4">
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                <code data-testid="capability-token" className="break-all font-mono text-sm text-gray-100">
+                <code data-testid="capability-token" className="break-all font-mono text-sm leading-relaxed text-ink">
                   {confirmedMandate.capabilityToken}
                 </code>
                 <button
                   type="button"
                   onClick={() => void copyToClipboard(confirmedMandate.capabilityToken, 'token')}
-                  className="shrink-0 rounded-lg border border-gray-700 px-4 py-2 text-sm font-semibold text-gray-200 transition-colors hover:border-blue-500 hover:text-white"
+                  className="shrink-0 rounded-lg border border-line-strong px-4 py-2 text-sm font-semibold text-ink-secondary transition-colors hover:border-brand hover:text-white"
                 >
                   {copied === 'token' ? 'Copied' : 'Copy token'}
                 </button>
               </div>
             </div>
 
-            <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+            <div className="rounded-lg border border-line bg-surface/70 p-4">
               <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                <code className="break-all font-mono text-sm text-gray-100">{agentCommand}</code>
+                <code className="break-all font-mono text-sm leading-relaxed text-ink">{agentCommand}</code>
                 <button
                   type="button"
                   onClick={() => void copyToClipboard(agentCommand, 'command')}
-                  className="shrink-0 rounded-lg border border-gray-700 px-4 py-2 text-sm font-semibold text-gray-200 transition-colors hover:border-blue-500 hover:text-white"
+                  className="shrink-0 rounded-lg border border-line-strong px-4 py-2 text-sm font-semibold text-ink-secondary transition-colors hover:border-brand hover:text-white"
                 >
                   {copied === 'command' ? 'Copied' : 'Copy agent command'}
                 </button>
@@ -559,16 +608,16 @@ export default function NewMandatePage() {
             </div>
           </div>
 
-          <div className="mt-6 flex flex-col gap-3 border-t border-gray-800 pt-6 md:flex-row md:items-center md:justify-between">
+          <div className="mt-6 flex flex-col gap-3 border-t border-line pt-6 md:flex-row md:items-center md:justify-between">
             {isFakeTx ? (
-              <span data-testid="explorer-link" className="text-sm text-gray-500">Demo mode - no on-chain tx</span>
+              <span data-testid="explorer-link" className="text-sm text-ink-secondary">Demo mode - no on-chain tx</span>
             ) : (
               <a
                 data-testid="explorer-link"
                 href={`${mantleExplorerBaseUrl}${confirmedMandate.txHash}`}
                 target="_blank"
                 rel="noreferrer"
-                className="text-sm text-blue-400 transition-colors hover:text-blue-300"
+                className="text-sm text-brand-text transition-colors hover:text-brand-emphasis"
               >
                 View transaction {truncateHash(confirmedMandate.txHash)}
               </a>
@@ -581,18 +630,18 @@ export default function NewMandatePage() {
       ) : null}
 
       {step === 'error' && errorState ? (
-        <section className="rounded-xl border border-red-500/20 bg-gray-900 p-6 shadow-2xl shadow-gray-950/40 md:p-8">
+        <section className="rounded-xl border border-red-500/20 bg-surface-raised p-6 shadow-2xl shadow-gray-950/40 md:p-8">
           <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-400">Action needed</p>
+            <p className="text-xs font-semibold uppercase tracking-label text-red-400">Action needed</p>
             <h2 className="text-3xl font-bold text-white">Mandate flow paused</h2>
-            <p className="text-gray-400">{errorState.message}</p>
+            <p className="text-ink-secondary">{errorState.message}</p>
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
             {errorState.action === 'form' && draftRequest ? (
               <button
                 type="button"
                 onClick={() => void submitMandate(draftRequest)}
-                className="rounded-lg bg-blue-500 px-5 py-2.5 font-semibold text-white transition-colors hover:bg-blue-400"
+                className="rounded-lg bg-brand px-5 py-2.5 font-semibold text-white transition-colors hover:bg-brand-hover"
               >
                 Retry draft
               </button>
@@ -600,8 +649,8 @@ export default function NewMandatePage() {
             {errorState.action === 'confirm' && createResponse && txHash ? (
               <button
                 type="button"
-                onClick={() => void confirmMandate(createResponse, txHash, createResponse.mandateDraftId)}
-                className="rounded-lg bg-blue-500 px-5 py-2.5 font-semibold text-white transition-colors hover:bg-blue-400"
+                onClick={() => void confirmMandate(createResponse, txHash, onchainMandateId ?? createResponse.mandateDraftId)}
+                className="rounded-lg bg-brand px-5 py-2.5 font-semibold text-white transition-colors hover:bg-brand-hover"
               >
                 Retry confirmation
               </button>
@@ -610,7 +659,7 @@ export default function NewMandatePage() {
               <button
                 type="button"
                 onClick={() => setStep('review')}
-                className="rounded-lg bg-blue-500 px-5 py-2.5 font-semibold text-white transition-colors hover:bg-blue-400"
+                className="rounded-lg bg-brand px-5 py-2.5 font-semibold text-white transition-colors hover:bg-brand-hover"
               >
                 Back to review
               </button>
@@ -618,7 +667,7 @@ export default function NewMandatePage() {
             <button
               type="button"
               onClick={() => setStep('form')}
-              className="rounded-lg border border-gray-700 px-5 py-2.5 font-semibold text-gray-200 transition-colors hover:border-gray-600 hover:text-white"
+              className="rounded-lg border border-line-strong px-5 py-2.5 font-semibold text-ink-secondary transition-colors hover:border-line-strong hover:text-white"
             >
               Edit form
             </button>

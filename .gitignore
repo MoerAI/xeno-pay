@@ -7,3 +7,5 @@ broadcast/
 *.db
 .omo/evidence
 .vercel
+*.tsbuildinfo
+.env.local
