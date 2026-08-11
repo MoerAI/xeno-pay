@@ -180,6 +180,9 @@ export default function NewMandatePage() {
   const [createResponse, setCreateResponse] = useState<CreateMandateResponse | null>(null)
   const [confirmedMandate, setConfirmedMandate] = useState<ConfirmedMandate | null>(null)
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>()
+  // Parsed from the MandateCreated receipt log and kept so confirmation retries resend
+  // the real contract id; the contract's global counter can diverge from the draft id.
+  const [onchainMandateId, setOnchainMandateId] = useState<number | null>(null)
   const [errorState, setErrorState] = useState<ErrorState | null>(null)
   const [copied, setCopied] = useState<'token' | 'command' | null>(null)
   const hasConfirmedRef = useRef(false)
@@ -307,6 +310,7 @@ export default function NewMandatePage() {
     if (!createResponse) return
 
     hasConfirmedRef.current = false
+    setOnchainMandateId(null)
     setErrorState(null)
 
     if (isDemoMode || useFixtures) {
@@ -337,7 +341,9 @@ export default function NewMandatePage() {
     if (!createResponse || !txHash || !receipt || hasConfirmedRef.current) return
 
     hasConfirmedRef.current = true
-    void confirmMandate(createResponse, txHash, getOnchainMandateId(receipt, createResponse.mandateDraftId))
+    const parsedMandateId = getOnchainMandateId(receipt, createResponse.mandateDraftId)
+    setOnchainMandateId(parsedMandateId)
+    void confirmMandate(createResponse, txHash, parsedMandateId)
   }, [confirmMandate, createResponse, receipt, txHash])
 
   useEffect(() => {
@@ -643,7 +649,7 @@ export default function NewMandatePage() {
             {errorState.action === 'confirm' && createResponse && txHash ? (
               <button
                 type="button"
-                onClick={() => void confirmMandate(createResponse, txHash, createResponse.mandateDraftId)}
+                onClick={() => void confirmMandate(createResponse, txHash, onchainMandateId ?? createResponse.mandateDraftId)}
                 className="rounded-lg bg-brand px-5 py-2.5 font-semibold text-white transition-colors hover:bg-brand-hover"
               >
                 Retry confirmation
